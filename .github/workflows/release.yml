@@ -30,7 +30,7 @@ jobs:
       # accept licenses. Pinned to v3: v4 also insists on downloading its own
       # cmdline-tools and then fails license auto-accept.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: ''
 
