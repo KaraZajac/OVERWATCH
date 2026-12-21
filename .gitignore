@@ -27,3 +27,10 @@ app/build/
 app/release/
 **/build/
 **/release/
+
+# Signing keys. debug.keystore is tracked on purpose and is not one of them; the
+# release key lives outside the repository (scripts/sign-release.sh).
+*.p12
+*.jks
+*.pfx
+release.keystore

@@ -218,7 +218,7 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(16.dp))
         SectionLabel("Alerts")
-        SourceToggle("Vibrate on threat escalation", vibrate) { settings.setVibrateOnAlert(it) }
+        SourceToggle("Vibrate on alerts", vibrate) { settings.setVibrateOnAlert(it) }
 
         Spacer(Modifier.height(16.dp))
         SectionLabel("Ignored")

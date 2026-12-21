@@ -1,5 +1,10 @@
 name: Build APK
 
+# Builds the release APK and stops there: unsigned, and not published. A release
+# is signed with a key that GitHub does not have, so that nobody who gets into this
+# account, or into one of the actions used here, can ship an update to people's
+# phones. scripts/sign-release.sh signs what this run built and the release is made
+# from that; the README's "Making a release" has the steps.
 on:
   push:
     tags:
@@ -7,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -27,35 +32,27 @@ jobs:
       # "Failed to find package 'tools'" (broke 2026-09-17). Nothing needs
       # installing here anyway — AGP downloads the platform and build-tools
       # it wants, and this step's job is just to provide sdkmanager and
-      # accept licenses. Pinned to v3: v4 also insists on downloading its own
-      # cmdline-tools and then fails license auto-accept.
+      # accept licenses. The one action here that is not GitHub's own, so it is
+      # pinned to a commit: a tag can be moved. This is v4 as of 2026-09-17.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         with:
           packages: ''
 
-      - name: Build debug APK
+      - name: Build release APK (unsigned)
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          ./gradlew :app:assembleRelease --stacktrace --no-daemon
 
       - name: Stage APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk "out/OVERWATCH-${GITHUB_REF_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk out/OVERWATCH-unsigned.apk
+          sha256sum out/OVERWATCH-unsigned.apk
 
-      # Uploaded on every run (incl. workflow_dispatch) so a build can be
-      # validated without cutting a release.
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: overwatch-apk
-          path: out/*.apk
-
-      # Only tag pushes (v*) create a GitHub Release with the APK attached.
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: out/*.apk
-          generate_release_notes: true
+          name: overwatch-unsigned
+          path: out/OVERWATCH-unsigned.apk
+          if-no-files-found: error

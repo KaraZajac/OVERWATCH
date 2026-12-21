@@ -15,14 +15,15 @@ android {
         applicationId = "org.soulstone.overwatch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.6.3"
+        versionCode = 41
+        versionName = "0.6.4"
     }
 
-    // Fixed debug keystore committed to the repo (a debug key is non-secret — its
-    // password is the well-known "android") so CI and local builds sign
-    // identically. Without it each CI build minted a fresh debug key and updates
-    // wouldn't install over the previous one.
+    // For debug builds only: a fixed key, so that one made here installs over one
+    // made there. It is in the repository, so it proves nothing about who built an
+    // APK. Releases were signed with it through v0.6.3, which let anyone make an
+    // "update" that installed over the real app. They are now built unsigned, and
+    // signed by scripts/sign-release.sh with a key that is not in the repository.
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("debug.keystore")
@@ -34,12 +35,20 @@ android {
 
     buildTypes {
         release {
+            // No signingConfig: see above.
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    // A release APK otherwise carries a list of its libraries, encrypted so that
+    // only Google can read it.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     compileOptions {

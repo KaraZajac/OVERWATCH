@@ -5,22 +5,34 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Per-source upstream-health registry.
+ * What each source can do right now, so the UI can tell "looked, and found
+ * nothing" from "could not look".
  *
- * Network sources (DEFLOCK, WAZE) record OK/FAILED so the UI can distinguish
- * "scanned, found nothing" from "couldn't reach the data source." BLE/WIFI
- * are radio-only and don't currently report; they default to UNKNOWN, which
- * the UI treats the same as OK.
+ * Every source reports, and only [Status.OK] stands behind an empty list.
+ * [ScanCoverage] puts the sources together for the screen, the bubble and the
+ * notification.
  */
 object SourceHealth {
 
-    enum class Status { UNKNOWN, OK, FAILED }
+    enum class Status {
+        /** Nothing heard from it yet. Also every source of a scan that is not running. */
+        UNKNOWN,
+        /** Looking. */
+        OK,
+        /** Up, and waiting for something it cannot do without: a first position. */
+        WAITING,
+        /** Not looking; the message says why. */
+        FAILED,
+        /** Not looking because the user has not set it up. That is a choice and
+         *  not a fault: WAZE ships switched on, and needs a key or a decision. */
+        NOT_SET_UP
+    }
 
     data class Health(
         val status: Status = Status.UNKNOWN,
         val lastFetchMs: Long = 0L,
-        /** Shown on the source's row: the reason when status = FAILED, a note
-         *  under a source that is up otherwise. */
+        /** Shown on the source's row: the reason when it is not looking, a note
+         *  under one that is. */
         val message: String? = null
     )
 
@@ -41,9 +53,12 @@ object SourceHealth {
 
     fun flowFor(source: DetectionSource): StateFlow<Health> = views.getValue(source)
 
-    fun record(source: DetectionSource, ok: Boolean, message: String? = null) {
+    fun record(source: DetectionSource, ok: Boolean, message: String? = null) =
+        record(source, if (ok) Status.OK else Status.FAILED, message)
+
+    fun record(source: DetectionSource, status: Status, message: String? = null) {
         flows.getValue(source).value = Health(
-            status = if (ok) Status.OK else Status.FAILED,
+            status = status,
             lastFetchMs = System.currentTimeMillis(),
             message = message
         )

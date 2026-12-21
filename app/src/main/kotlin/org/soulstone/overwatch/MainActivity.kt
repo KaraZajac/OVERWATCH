@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import org.soulstone.overwatch.data.cache.LocationTraces
 import org.soulstone.overwatch.data.settings.IgnoreList
 import org.soulstone.overwatch.data.settings.Settings
+import org.soulstone.overwatch.fusion.DetectionSource
 import org.soulstone.overwatch.service.DetectionService
 import org.soulstone.overwatch.ui.MainScreen
 import org.soulstone.overwatch.ui.SettingsScreen
@@ -178,10 +179,16 @@ class MainActivity : ComponentActivity() {
                         val running by DetectionService.running.collectAsState()
                         val events by DetectionService.store.events.collectAsState()
                         val threat by DetectionService.store.threatLevel.collectAsState()
-                        val maxScore by DetectionService.store.maxScore.collectAsState()
                         val mapPoints by DetectionService.mapPoints.collectAsState()
                         val userLocation by DetectionService.location.collectAsState()
                         val locating by DetectionService.locating.collectAsState()
+                        val coverage by DetectionService.coverage.collectAsState()
+                        // The main sources as this scan was started with; the
+                        // others follow their switches at once.
+                        val asked by DetectionService.asked.collectAsState()
+                        val micOn by settings.micEnabled.collectAsState()
+                        val hackerOn by settings.hackerEnabled.collectAsState()
+                        val trackerOn by settings.trackerEnabled.collectAsState()
                         // The map shows exactly the radius the sources use —
                         // one setting, so the circle and the detection area can
                         // no longer disagree.
@@ -210,11 +217,16 @@ class MainActivity : ComponentActivity() {
                         MainScreen(
                             running = running,
                             threat = threat,
-                            score = maxScore,
                             events = events,
                             mapPoints = mapPoints,
                             userLocation = userLocation,
                             locating = locating,
+                            coverage = coverage,
+                            switchedOn = asked + buildSet {
+                                if (micOn) add(DetectionSource.MIC)
+                                if (hackerOn) add(DetectionSource.HACKER)
+                                if (trackerOn) add(DetectionSource.TRACKER)
+                            },
                             detectionRadiusM = detectionRadius,
                             onRadiusChange = { settings.setDetectionRadiusM(it) },
                             ignoredCount = ignoreRules.size,

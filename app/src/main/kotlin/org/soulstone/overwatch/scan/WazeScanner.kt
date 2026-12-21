@@ -24,7 +24,7 @@ import org.soulstone.overwatch.fusion.SourceHealth
  * of magnitude for good reasons: the metered hosted feed polls every 4 min to
  * keep cost down, the direct protocol every 60 s to keep its session alive. If
  * the backend is not configured (no API key, say) the loop records the source as
- * unreachable with that backend's own reason and skips the network call rather
+ * not set up, with that backend's own reason, and skips the network call rather
  * than hammering a 401.
  *
  */
@@ -63,6 +63,9 @@ class WazeScanner(
 
     fun start(scope: CoroutineScope): Boolean {
         if (job != null) return true
+        // Said at once and not at the first poll: that waits for a position, and
+        // until then this would count as a source that is about to answer.
+        if (!source.isConfigured) recordNotSetUp()
         job = scope.launch {
             // Wait for the first fix so the opening poll fires as soon as we have
             // a location instead of after a full interval.
@@ -117,7 +120,7 @@ class WazeScanner(
     /** One poll. True when it failed in a way worth asking again about soon. */
     private suspend fun pollOnce(fix: Location): Boolean {
         if (!source.isConfigured) {
-            SourceHealth.record(DetectionSource.WAZE, ok = false, message = source.unconfiguredReason)
+            recordNotSetUp()
             return false
         }
 
@@ -141,6 +144,10 @@ class WazeScanner(
         }
     }
 
+
+    private fun recordNotSetUp() = SourceHealth.record(
+        DetectionSource.WAZE, SourceHealth.Status.NOT_SET_UP, source.unconfiguredReason
+    )
 
     private fun emitProximityEvents(fix: Location) {
         val now = System.currentTimeMillis()

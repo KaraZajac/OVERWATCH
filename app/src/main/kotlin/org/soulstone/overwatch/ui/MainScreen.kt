@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,7 +77,10 @@ import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
 import org.soulstone.overwatch.fusion.IgnoreRule
 import org.soulstone.overwatch.fusion.IgnoreRules
+import org.soulstone.overwatch.fusion.ScanCoverage
 import org.soulstone.overwatch.fusion.SourceHealth
+import org.soulstone.overwatch.fusion.StatusLine
+import org.soulstone.overwatch.fusion.StatusWords
 import org.soulstone.overwatch.fusion.ThreatLevel
 import org.soulstone.overwatch.scan.DeflockClient
 import org.soulstone.overwatch.ui.theme.ThreatColors
@@ -86,13 +90,17 @@ import org.soulstone.overwatch.ui.theme.ThreatColors
 fun MainScreen(
     running: Boolean,
     threat: ThreatLevel,
-    score: Int,
     events: List<DetectionEvent>,
     mapPoints: List<DeflockClient.SurveillancePoint>,
     userLocation: Location?,
     /** Whether the running scan uses location at all. With only the radio
      *  sources on it does not, and there is no fix to wait for. */
     locating: Boolean = true,
+    /** What this scan can vouch for: which sources are not looking. */
+    coverage: ScanCoverage,
+    /** The sources that are switched on, for the sheet: one that is off has not
+     *  found nothing, it has not looked. */
+    switchedOn: Set<DetectionSource>,
     /** "Show within", in metres: what the map circle draws and the drill-down
      *  lists. The scanners evaluate at their own fixed radii, so it never changes
      *  a score or the tier. */
@@ -158,7 +166,7 @@ fun MainScreen(
             }
         }
 
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(28.dp))
 
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -166,6 +174,7 @@ fun MainScreen(
         ) {
             ThreatMapCircle(
                 level = threat,
+                coverage = coverage,
                 animating = running,
                 userLocation = userLocation,
                 locating = locating,
@@ -195,19 +204,20 @@ fun MainScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Count only what the sheet will list, so "N weak signals" matches what
-            // a tap shows. Anything YELLOW or above is always visible, so the
-            // headline event is never filtered out.
             StatusText(
-                running = running,
-                threat = threat,
-                score = score,
-                events = events.filter { it.visibleAt(detectionRadiusM.toFloat()) },
-                hidden = events.count { !it.visibleAt(detectionRadiusM.toFloat()) }
+                StatusWords.forScreen(
+                    running = running,
+                    events = events,
+                    viewRangeM = detectionRadiusM,
+                    coverage = coverage,
+                    noFix = locating && userLocation == null
+                )
             )
         }
 
-        // Push the primary action button to the bottom of the screen.
+        // Push the primary action button to the bottom of the screen, and on a
+        // short one keep it clear of the words above it.
+        Spacer(Modifier.height(12.dp))
         Spacer(Modifier.weight(1f))
 
         Column(
@@ -286,7 +296,10 @@ fun MainScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 SourcesPanel(
-                    events = events.filter { it.visibleAt(detectionRadiusM.toFloat()) },
+                    events = events,
+                    viewRangeM = detectionRadiusM,
+                    running = running,
+                    switchedOn = switchedOn,
                     onIgnoreRequest = { ignoreTarget = it }
                 )
                 if (ignoredCount > 0) {
@@ -445,6 +458,7 @@ private fun IgnoreChoice(selected: Boolean, title: String, note: String, onClick
 @Composable
 private fun ThreatMapCircle(
     level: ThreatLevel,
+    coverage: ScanCoverage,
     animating: Boolean,
     userLocation: Location?,
     locating: Boolean,
@@ -454,12 +468,7 @@ private fun ThreatMapCircle(
     onTap: () -> Unit
 ) {
     val idleColor = MaterialTheme.colorScheme.surfaceVariant
-    val activeColor = when (level) {
-        ThreatLevel.GREEN -> ThreatColors.Green
-        ThreatLevel.YELLOW -> ThreatColors.Yellow
-        ThreatLevel.ORANGE -> ThreatColors.Orange
-        ThreatLevel.RED -> ThreatColors.Red
-    }
+    val activeColor = ThreatColors.of(level, coverage)
     // Steady threat-tier ring around the circle: tier color while scanning,
     // muted gray when idle. Gives the current level at a glance even over the map.
     val ringColor = if (animating) activeColor else idleColor
@@ -711,48 +720,46 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun StatusText(
-    running: Boolean,
-    threat: ThreatLevel,
-    score: Int,
-    events: List<DetectionEvent>,
-    /** Detections beyond "show within": weak ones, or they would be shown. */
-    hidden: Int
-) {
-    val text = when {
-        !running -> "Idle — press START to begin scanning"
-        // Not "All clear" over a "Max score: 30": the score counts what the
-        // range hides, and so does the notification.
-        events.isEmpty() && hidden > 0 -> "Nothing in range ($hidden weak beyond it)"
-        events.isEmpty() -> "All clear"
-        threat == ThreatLevel.GREEN -> "Scanning… (${events.size} weak signals)"
-        else -> {
-            val top = events.first()
-            "${top.label}  •  ${top.score}"
-        }
-    }
+private fun StatusText(status: StatusLine) {
     Text(
-        text = text,
+        text = status.headline,
         color = MaterialTheme.colorScheme.onBackground,
         fontSize = 16.sp,
-        fontFamily = FontFamily.Monospace
+        fontFamily = FontFamily.Monospace,
+        textAlign = TextAlign.Center
     )
-    if (running) {
+    status.details.forEach { line ->
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Max score: $score",
+            text = line,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center
         )
     }
 }
 
 @Composable
-private fun SourcesPanel(events: List<DetectionEvent>, onIgnoreRequest: (DetectionEvent) -> Unit) {
+private fun SourcesPanel(
+    events: List<DetectionEvent>,
+    viewRangeM: Int,
+    running: Boolean,
+    switchedOn: Set<DetectionSource>,
+    onIgnoreRequest: (DetectionEvent) -> Unit
+) {
     Column(modifier = Modifier.fillMaxWidth()) {
         DetectionSource.values().forEach { source ->
-            val sourceEvents = events.filter { it.source == source }
-            SourceRow(source = source, events = sourceEvents, onIgnoreRequest = onIgnoreRequest)
+            val (shown, hidden) = events.filter { it.source == source }
+                .partition { it.visibleAt(viewRangeM.toFloat()) }
+            SourceRow(
+                source = source,
+                events = shown,
+                nothingShown = if (hidden.isEmpty()) "no detections"
+                    else "nothing within $viewRangeM m, ${hidden.size} farther out",
+                running = running,
+                switchedOn = source in switchedOn,
+                onIgnoreRequest = onIgnoreRequest
+            )
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -770,10 +777,22 @@ internal fun DetectionSource.displayLabel(): String = when (this) {
 private fun SourceRow(
     source: DetectionSource,
     events: List<DetectionEvent>,
+    /** What to say when [events] is empty and the source is looking. */
+    nothingShown: String,
+    running: Boolean,
+    switchedOn: Boolean,
     onIgnoreRequest: (DetectionEvent) -> Unit
 ) {
     val health by SourceHealth.flowFor(source).collectAsState()
-    val unreachable = health.status == SourceHealth.Status.FAILED
+    val looking = running && switchedOn && health.status == SourceHealth.Status.OK
+    // "no detections" and a green dot are for a source that looked. Through
+    // v0.6.3 a source that was switched off, or had yet to answer, showed both.
+    val notLooking = when {
+        looking -> null
+        !running -> "not scanning"
+        !switchedOn -> "switched off in Settings"
+        else -> health.message ?: "checking…"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -800,7 +819,7 @@ private fun SourceRow(
                     // Grey only when there is nothing to show. A source can be
                     // half up (see below), and a red drone under a grey dot
                     // read as "nothing here".
-                    unreachable && events.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
+                    !looking && events.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
                     maxScore >= ThreatLevel.RED.minScore -> ThreatColors.Red
                     maxScore >= ThreatLevel.ORANGE.minScore -> ThreatColors.Orange
                     maxScore >= ThreatLevel.YELLOW.minScore -> ThreatColors.Yellow
@@ -813,42 +832,32 @@ private fun SourceRow(
                         .background(statusColor)
                 )
             }
-            if (unreachable) {
+            // Why it is not looking, or a note from one that is: the BLE scan on
+            // its reduced filter list for a few seconds more. Orange is for a
+            // fault; waiting, switched off and not set up are none.
+            val broken = running && switchedOn && health.status == SourceHealth.Status.FAILED
+            (notLooking ?: health.message)?.let { note ->
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = health.message ?: "Source unavailable",
-                    color = ThreatColors.Orange,
+                    text = note,
+                    color = if (broken) ThreatColors.Orange
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace
                 )
-                // A source can be half up: AIRCRAFT's ADS-B feed can fail while
-                // drones' Remote ID still arrives by radio. Show what it has.
-                if (events.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    EventList(source, events, onIgnoreRequest)
-                }
-            } else {
-                // A source that is up can still have something to say: the BLE
-                // scan is on its reduced filter list for a few seconds more.
-                health.message?.let { note ->
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = note,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
+            }
+            // A source can be half up: AIRCRAFT's ADS-B feed can fail while
+            // drones' Remote ID still arrives by radio. Show what it has.
+            if (events.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                if (events.isEmpty()) {
-                    Text(
-                        text = "no detections",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp
-                    )
-                } else {
-                    EventList(source, events, onIgnoreRequest)
-                }
+                EventList(source, events, onIgnoreRequest)
+            } else if (looking) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = nothingShown,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
             }
         }
     }

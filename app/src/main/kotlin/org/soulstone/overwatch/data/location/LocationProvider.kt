@@ -22,8 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Wraps [FusedLocationProviderClient] and exposes the latest fix as a [StateFlow].
  *
- * Update cadence: 15 s desired, 5 s minimum, at PRIORITY_HIGH_ACCURACY (the note on
- * [request] says why not BALANCED).
+ * Update cadence: 15 s desired, 5 s minimum, or every second while driving near
+ * something mapped ([FixPace]); always at PRIORITY_HIGH_ACCURACY (the note on
+ * [requestFor] says why not BALANCED).
  */
 class LocationProvider(private val context: Context) {
 
@@ -31,6 +32,7 @@ class LocationProvider(private val context: Context) {
         private const val TAG = "LocationProvider"
         private const val INTERVAL_MS = 15_000L
         private const val MIN_INTERVAL_MS = 5_000L
+        private const val FAST_INTERVAL_MS = 1_000L
         /** A cached fix older than this does not start a scan; the first live
          *  one does, usually within seconds. */
         private const val SEED_MAX_AGE_MS = 2 * 60_000L
@@ -54,19 +56,25 @@ class LocationProvider(private val context: Context) {
     //    at "no detections" forever.
     // GPS cost is minor next to the continuous SCAN_MODE_LOW_LATENCY BLE scan
     // this service already runs, and scanning is explicitly user-started.
-    private val request: LocationRequest = LocationRequest.Builder(
+    private fun requestFor(fast: Boolean): LocationRequest = LocationRequest.Builder(
         Priority.PRIORITY_HIGH_ACCURACY,
-        INTERVAL_MS
+        if (fast) FAST_INTERVAL_MS else INTERVAL_MS
     )
-        .setMinUpdateIntervalMillis(MIN_INTERVAL_MS)
+        .setMinUpdateIntervalMillis(if (fast) FAST_INTERVAL_MS else MIN_INTERVAL_MS)
         .setWaitForAccurateLocation(false)
         .build()
+
+    private val pace = FixPace(nowMs = { SystemClock.elapsedRealtime() })
+    /** Whether the request that is out asks for the fast pace. */
+    private var askedFast = false
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             if (!running) return
             val fix = result.lastLocation ?: return
+            pace.onFix(if (fix.hasSpeed()) fix.speed else null)
             _location.value = fix
+            keepPace()
         }
     }
 
@@ -85,7 +93,9 @@ class LocationProvider(private val context: Context) {
         }
         try {
             running = true
-            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            pace.reset()
+            askedFast = false
+            client.requestLocationUpdates(requestFor(fast = false), callback, Looper.getMainLooper())
             // Seed with the cached lastLocation only if (a) we haven't already
             // received a fresh fix from requestLocationUpdates, (b) we're still
             // running by the time the listener fires and (c) it is recent.
@@ -129,9 +139,33 @@ class LocationProvider(private val context: Context) {
         if (!running || !hasPermission()) return
         try {
             client.removeLocationUpdates(callback)
-            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            client.requestLocationUpdates(requestFor(askedFast), callback, Looper.getMainLooper())
         } catch (e: SecurityException) {
             Log.w(TAG, "Could not ask for location updates again")
+        }
+    }
+
+    /** A mapped camera or a police report has come within reach, or the last one
+     *  has gone out of it. */
+    fun setSomethingNear(near: Boolean) {
+        pace.somethingNear = near
+        keepPace()
+    }
+
+    /** Ask for the pace that is wanted now, if that is not the one asked for. Run
+     *  at every fix and, since a car parked underground gets none, from the
+     *  service's own clock too. */
+    @SuppressLint("MissingPermission")
+    fun keepPace() {
+        val fast = pace.fast()
+        if (!running || fast == askedFast || !hasPermission()) return
+        try {
+            // The same callback, so this takes the place of the request that is out.
+            client.requestLocationUpdates(requestFor(fast), callback, Looper.getMainLooper())
+            askedFast = fast
+            Log.i(TAG, "Location updates every ${if (fast) FAST_INTERVAL_MS else INTERVAL_MS} ms")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Could not change the pace of location updates")
         }
     }
 

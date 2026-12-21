@@ -1055,12 +1055,25 @@ reached; the row keeps the latest advert's label and signal strength. Sets that
 are replaced whole (camera map, Waze, ADS-B) are not held, so a distance-driven
 score always follows the latest fix.
 
-**Vibration (v0.6.1).** A rise in the tier vibrates, unless the detection behind
-it already vibrated for that tier or a higher one in the last 60 s
-(`fusion/AlertGate.kt`). A different detection reaching the tier, or the same
-one going higher than it has, always vibrates. Through v0.6.0 every upward
-crossing vibrated, so one camera a few metres either side of a distance band, or
-one device on a score boundary, buzzed again and again with nothing new to say.
+**Vibration** (`fusion/AlertGate.kt`). Two things vibrate: a rise in the tier, and,
+since v0.6.4, any detection that reaches ORANGE or RED, also while something else
+has the tier there. Through v0.6.3 only the first did. A radio detection holds the
+tier for five minutes after it was last heard, so Ray-Ban Meta glasses at 84
+silenced an Axon address at 80 for all of that time (shown on the JVM with the
+app's own classes). What limits it:
+
+- One detection vibrates once per tier in 60 s (v0.6.1). Through v0.6.0 every
+  upward crossing did, so one camera a few metres either side of a distance band
+  buzzed again and again with nothing new to say.
+- Detections of one source within 10 s of its last vibration are covered by it,
+  unless they go higher: the four cameras of a junction are one ORANGE and one RED.
+- COMMERCIAL vibrates only when it raises the tier. It can no longer hide
+  anything, and a street of doorbells would vibrate at every house.
+- A radio source that has vibrated 5 times in 5 minutes is quiet until that has
+  passed or something goes higher. AxonCadabra and the like send from a new address
+  each time, and each is a new detection. The camera map has no such limit.
+
+A rise in the tier is held back only by the first of these.
 Since v0.6.3 the vibration is marked as an alarm (`VibrationAttributes.USAGE_ALARM`;
 `AudioAttributes.USAGE_ALARM` before Android 13). Sent with no usage, as it was,
 Android treats a vibration as unimportant: by AOSP's vibration settings, as
@@ -1072,7 +1085,21 @@ a second; it used to be re-posted on every store update. Its level and its top
 detection are both taken from one reading of the list, so the pair that waits
 out that second is never half old and half new.
 
-Both numbers (10 s, 60 s) are choices, not measurements.
+All of these numbers are choices, not measurements.
+
+**What an empty list is worth (v0.6.4).** `fusion/ScanCoverage.kt` keeps count of
+the sources a scan was asked to run: looking, still to answer, or not able to
+look. Green means that all of them have looked. Otherwise the circle and the
+bubble are gray, the notification says `CHECKING` or `LIMITED`, and the line under
+the circle names what is missing. Through v0.6.3 an empty list was "All clear" over
+a green circle. Seen on the API 36 emulator 24 m from a mapped camera: with no
+network and four sources failing, and with Google Play services disabled, where a
+position never comes. COMMERCIAL, HACKER and TRACKER are not counted, since they
+ride the two radio scans. WAZE without a key is "not set up" and is not held
+against the rest, because it ships that way and a warning everyone sees from
+the first minute is one nobody reads. An alert keeps its own colour whatever else
+is wrong. In the sheet, a source that is switched off, not set up or yet to answer
+says so; it used to say "no detections" beside a green dot.
 
 ```
 GREEN      < 40    nothing credible
@@ -1208,11 +1235,27 @@ orbiting 5 km away is still watching you.
 
 ### 4.3 Loiter detection
 
-An aircraft is "loitering" when, over the last 15 minutes of tracked history:
-at least **3 samples** spanning at least **4 minutes**, every one within
-**5 km** of their own centroid, with the latest report at or below **12,000 ft**
-and **200 kt**. A contact reporting `ground` altitude, or no speed, does not count
-as low or slow.
+`scan/LoiterDetector.kt`. An aircraft is "loitering" when, over some stretch of 4 to
+15 minutes that ends now (at least 3 polls), it stayed within **5 km** of the middle
+of its own positions and flew at least **5 times** as far as it ever got from there;
+or when it stayed within 700 m, which is a helicopter holding still. The latest
+report has to be at or below **12,000 ft** and **200 kt**. A contact reporting
+`ground` altitude, or no speed, does not count as low or slow. The distance flown is
+speed times time where the feed gives a speed, because a small orbit can be flown
+once around between two polls. For a full circle the ratio is 6.3, for a there and
+back 4, for a straight line 2.
+
+Through v0.6.3 the test was that *all* of the last 15 minutes lay within the 5 km.
+A helicopter that flew in from the edge of the query (30 nm) brought its approach
+with it, and was recognised only once that had aged out: 13.5 to 14.9 minutes after
+it began to circle, where this section said 4. And an aircraft flying straight at
+80 kt or less stays within 5 km of its own middle for four minutes, so about 22% of
+such fly-pasts were called circling for a poll or two. Both were measured on the
+app's own class with simulated tracks, and so was the new rule: about 5 minutes for
+orbits of 0.8 to 2 km, 6 to 7 for 3 km at 90 kt, 12 for 3 km at 50 kt (one lap takes
+that long), 6 to 8 for racetracks; no false "circling" in 1,140 straight flights
+at 15 to 200 kt or in 300 light aircraft landing. **No real orbit has been
+recorded and played through it.**
 
 A registry hit is reported wherever it is, within 15 km. An *unregistered*
 aircraft is reported only when it is both loitering **and** within 8 km, so
@@ -1446,6 +1489,15 @@ failed.
   location fix yet…"). A fix more than 5 minutes old, or any fix once Location
   is off, is withdrawn, so no source goes on measuring from where the phone was.
   Observed on the emulator; see §6.
+- **How often a position comes (v0.6.4).** `data/location/FixPace.kt`. Every 15 s,
+  as before, or every second while the phone moves at 6 m/s (13 mph) or more, or
+  did in the last 2 minutes, *and* a mapped camera (1.2 km) or a police report
+  (2 km) is in reach. An ALPR is ORANGE inside about 110 m, and 15 s is 300 m at
+  45 mph. In simulation, with the app's own curve and a camera 10 m from the road,
+  24% of passes at 45 mph and 47% at 65 mph never got beyond YELLOW at the slow pace,
+  and all reached RED with the new one, up to 100 mph. The online sources learn
+  nothing more from it: what they are sent changes with the grid square, not with
+  the fix. What it costs in battery on a drive has not been measured.
 - **Android 14+ foreground-service types** are mandatory:
   `connectedDevice` for the radio scanners and `location` for the map/feed
   sources. Both are declared and both are passed at `startForeground` time.
@@ -1550,6 +1602,46 @@ approximate to precise?"; "Change to precise location" starts the scan, and
 shown again. Precise is what the app measures with. What each online source is
 sent is still the table above.
 
+### 5.5 Who can update the app
+
+Android installs an update only if it is signed with the key of the app that is
+there. Through v0.6.3 that key was `debug.keystore`, which is in the repository, so
+anyone could make one: an APK built from a changed copy of the source installed over
+the official v0.6.3 and kept its data (API 36 emulator, 2026-12-21). Releases were
+debug builds too, whose private files a computer can read once USB debugging is
+allowed (`adb shell run-as`).
+
+From v0.6.4 (not yet released) on, releases are built without a key and signed on the
+maintainer's machine, with a key that is in neither the repository nor GitHub
+(`scripts/sign-release.sh`). `signing/lineage` is the old key's signed statement that
+the new one takes over (APK signature scheme v3, "proof of rotation"), so an
+installed v0.6.3 updates without an uninstall, and an APK signed with the old key
+alone is refused from then on (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Three things
+found on the way:
+
+- The old key has to keep its "permission" right in the lineage. Without it Android
+  refuses the update itself (`INSTALL_FAILED_DUPLICATE_PERMISSION`), over
+  `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, which androidx declares for every app.
+- `apksigner` applies a new key from Android 13 only unless told otherwise
+  (`--rotation-min-sdk-version`). It is set to 28 here.
+- Android 8 (API 26 and 27) does not know lineages. It still sees the old key, and
+  a fake update would still install there.
+
+Tested with the real key, going from the official v0.6.3 to v0.6.4 and then trying a
+public-key build on top (emulators, 2026-12-21):
+
+| Android | v0.6.4 over v0.6.3 | Public-key build after that |
+|---|---|---|
+| 8.0 (API 26) | installs, under the old key | **installs** |
+| 9 (API 28) | installs, new key | refused |
+| 12 (API 31) | installs, new key | refused |
+| 13 (API 33) | installs, new key | refused |
+| 16 (API 36) | installs, new key | refused |
+
+Settings and permissions were kept each time. On Android 16 the entries encrypted
+under the Android Keystore were checked too: a stored API key and an ignored
+camera. No phone maker's own Android was tried.
+
 ## 6. Testing notes
 
 Emulator GPS is the main obstacle to testing the position-driven sources, and it
@@ -1614,7 +1706,8 @@ done
 Scoring,
 parsing, the ignore rules, the pass rule and the alert gate have no Android in
 them and were tested on the JVM with the app's compiled classes; those tests are
-not in the repository yet.
+not in the repository yet. `adb shell run-as` works on a debug build only, so
+reading the app's files on the emulator needs one (§5.5).
 
 ---
 

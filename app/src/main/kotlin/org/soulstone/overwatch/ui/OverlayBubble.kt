@@ -25,7 +25,6 @@ import org.osmdroid.views.overlay.Marker
 import org.soulstone.overwatch.scan.DeflockClient
 import org.soulstone.overwatch.data.settings.Settings
 import org.soulstone.overwatch.fusion.DetectionSource
-import org.soulstone.overwatch.fusion.ThreatLevel
 import org.soulstone.overwatch.service.DetectionService
 import org.soulstone.overwatch.ui.theme.ThreatColors
 
@@ -52,14 +51,10 @@ fun OverlayBubble() {
     val mapPoints by DetectionService.mapPoints.collectAsState()
     val events by DetectionService.store.events.collectAsState()
     val detectionRadius by settings.detectionRadiusM.collectAsState()
+    val coverage by DetectionService.coverage.collectAsState()
     val radius = detectionRadius.toFloat()
 
-    val activeColor = when (threat) {
-        ThreatLevel.GREEN -> ThreatColors.Green
-        ThreatLevel.YELLOW -> ThreatColors.Yellow
-        ThreatLevel.ORANGE -> ThreatColors.Orange
-        ThreatLevel.RED -> ThreatColors.Red
-    }
+    val activeColor = ThreatColors.of(threat, coverage)
 
     // The pulse lives in PulseVisuals' leaves now; reading it here would
     // recompose the map host every frame.

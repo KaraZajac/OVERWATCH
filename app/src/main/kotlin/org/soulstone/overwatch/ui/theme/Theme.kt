@@ -7,6 +7,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import org.soulstone.overwatch.data.settings.Settings
+import org.soulstone.overwatch.fusion.ScanCoverage
+import org.soulstone.overwatch.fusion.ThreatLevel
 
 private val DarkColors = darkColorScheme(
     primary = Color(0xFF1FAA59),
@@ -33,6 +35,18 @@ object ThreatColors {
     val Yellow = Color(0xFFF4C20D)
     val Orange = Color(0xFFF26B0F)
     val Red = Color(0xFFD7263D)
+    /** Scanning, with nothing found and not every source able to look: neither
+     *  the green of "nothing there" nor the dark of a scan that is not running. */
+    val Unsure = Color(0xFF7A8494)
+
+    /** The circle's colour while a scan runs. An alert keeps its own colour
+     *  whatever else is wrong; only green has to be earned. */
+    fun of(level: ThreatLevel, coverage: ScanCoverage): Color = when (level) {
+        ThreatLevel.GREEN -> if (coverage.complete) Green else Unsure
+        ThreatLevel.YELLOW -> Yellow
+        ThreatLevel.ORANGE -> Orange
+        ThreatLevel.RED -> Red
+    }
 }
 
 /** Whether [mode] shows the dark colours, given whether the system is in dark

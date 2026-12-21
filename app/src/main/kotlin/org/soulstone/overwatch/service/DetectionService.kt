@@ -40,9 +40,12 @@ import org.soulstone.overwatch.data.cache.LocationTraces
 import org.soulstone.overwatch.data.settings.IgnoreList
 import org.soulstone.overwatch.data.settings.Settings
 import org.soulstone.overwatch.fusion.AlertGate
+import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
 import org.soulstone.overwatch.fusion.DetectionStore
+import org.soulstone.overwatch.fusion.ScanCoverage
 import org.soulstone.overwatch.fusion.SourceHealth
+import org.soulstone.overwatch.fusion.StatusWords
 import org.soulstone.overwatch.fusion.ThreatLevel
 import org.soulstone.overwatch.scan.AircraftScanner
 import org.soulstone.overwatch.scan.BleScanner
@@ -64,10 +67,11 @@ import org.soulstone.overwatch.scan.WifiScanner
  * Responsibilities beyond scanner orchestration:
  *  - Updates the foreground notification when what it says changes, so a
  *    locked-screen user sees escalations.
- *  - Vibrates on upward tier transitions (gated by Settings.vibrateOnAlert and
- *    by [AlertGate], so one device hovering on a boundary buzzes once).
- *  - Resets [SourceHealth] on start/stop, and keeps the rows of the sources
- *    that ride the radio scans in step with those scans.
+ *  - Vibrates when the tier rises and when a detection reaches ORANGE or RED by
+ *    itself (gated by Settings.vibrateOnAlert; [AlertGate] has the rules).
+ *  - Resets [SourceHealth] on start/stop, keeps the rows of the sources that
+ *    ride the radio scans in step with those scans, and works out from all of
+ *    them what this scan can vouch for ([ScanCoverage]).
  *
  * Returns START_NOT_STICKY so a system-killed service does not auto-restart
  * into a zombie state where the notification disappears but `_running` stays
@@ -106,6 +110,15 @@ class DetectionService : LifecycleService() {
          *  waiting for a fix that nothing requested. */
         private val _locating = MutableStateFlow(false)
         val locating: StateFlow<Boolean> = _locating.asStateFlow()
+
+        /** The sources with a scan of their own that this scan was asked to run,
+         *  whether or not they could start. Empty while none is running. */
+        private val _asked = MutableStateFlow<Set<DetectionSource>>(emptySet())
+        val asked: StateFlow<Set<DetectionSource>> = _asked.asStateFlow()
+
+        /** Which of those can look right now: what an empty list is worth. */
+        private val _coverage = MutableStateFlow(ScanCoverage())
+        val coverage: StateFlow<ScanCoverage> = _coverage.asStateFlow()
 
         fun start(context: Context) {
             val intent = Intent(context, DetectionService::class.java).apply {
@@ -147,7 +160,7 @@ class DetectionService : LifecycleService() {
 
     /** What the notification shows. Compared before posting, so a detection
      *  re-heard with nothing new to say does not post again. */
-    private data class NotificationContent(val tier: ThreatLevel, val score: Int?, val label: String?)
+    private data class NotificationContent(val tier: ThreatLevel, val state: String, val text: String)
 
     private lateinit var settings: Settings
     private lateinit var bleScanner: BleScanner
@@ -167,6 +180,8 @@ class DetectionService : LifecycleService() {
     private var locationJob: Job? = null
     private var overlayJob: Job? = null
     private var ridersOffJob: Job? = null
+    private var coverageJob: Job? = null
+    private var paceJob: Job? = null
     private var locationWatchJob: Job? = null
     /** Whether Location was on at the watch's last look. */
     private var locationWasOn = true
@@ -256,7 +271,16 @@ class DetectionService : LifecycleService() {
         alertGate.reset()
         // Bring up the foreground notification BEFORE any scanner so we don't
         // accidentally call startForeground after work has already begun.
-        startInForeground(NotificationContent(ThreatLevel.GREEN, null, null))
+        val askedFor = buildSet {
+            if (settings.bleEnabled.value) add(DetectionSource.BLE)
+            if (settings.wifiEnabled.value) add(DetectionSource.WIFI)
+            if (settings.deflockEnabled.value) add(DetectionSource.DEFLOCK)
+            if (settings.wazeEnabled.value) add(DetectionSource.WAZE)
+            if (settings.aircraftEnabled.value) add(DetectionSource.AIRCRAFT)
+        }
+        _asked.value = askedFor
+        _coverage.value = coverageOf(askedFor)
+        startInForeground(notificationFor(emptyList(), _coverage.value))
 
         if (settings.bleEnabled.value) {
             bleStarted = bleScanner.start()
@@ -319,7 +343,9 @@ class DetectionService : LifecycleService() {
             }
             endScanning()
             // Not left to endScanning(): nothing counts as started, so it returns
-            // before it reaches the notification.
+            // before it reaches any of this.
+            _asked.value = emptySet()
+            _coverage.value = ScanCoverage()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } else {
@@ -334,12 +360,36 @@ class DetectionService : LifecycleService() {
         // MIC, HACKER and TRACKER piggyback on the BLE/WiFi scanners. Their rows
         // follow those scans for as long as this one runs: a radio switched off
         // halfway through takes them down with it, and back up when it returns.
+        // Their switches apply at once, so the rows follow those as well.
         healthJob?.cancel()
         healthJob = lifecycleScope.launch {
-            SourceHealth.ble.combine(SourceHealth.wifi) { ble, wifi ->
-                (bleStarted && ble.status != SourceHealth.Status.FAILED) to
-                    (wifiStarted && wifi.status != SourceHealth.Status.FAILED)
+            combine(
+                SourceHealth.ble, SourceHealth.wifi,
+                settings.micEnabled, settings.hackerEnabled, settings.trackerEnabled
+            ) { ble, wifi, mic, hacker, tracker ->
+                listOf(
+                    bleStarted && ble.status != SourceHealth.Status.FAILED,
+                    wifiStarted && wifi.status != SourceHealth.Status.FAILED,
+                    mic, hacker, tracker
+                )
             }.distinctUntilChanged().collect { (bleUp, wifiUp) -> recordRiders(bleUp, wifiUp) }
+        }
+
+        coverageJob?.cancel()
+        coverageJob = lifecycleScope.launch {
+            combine(askedFor.map { SourceHealth.flowFor(it) }) { coverageOf(askedFor) }
+                .collect { _coverage.value = it }
+        }
+
+        // The camera map and Waze are scored by distance at every fix, so with one
+        // of theirs in reach a moving phone needs its position more often.
+        paceJob?.cancel()
+        if (deflockStarted || wazeStarted) {
+            paceJob = lifecycleScope.launch {
+                store.events.map { events ->
+                    events.any { it.source == DetectionSource.DEFLOCK || it.source == DetectionSource.WAZE }
+                }.distinctUntilChanged().collect { locationProvider.setSomethingNear(it) }
+            }
         }
 
         // The four switches that are read per advert apply at once. Turned off,
@@ -364,6 +414,7 @@ class DetectionService : LifecycleService() {
                 while (true) {
                     delay(LOCATION_WATCH_MS)
                     watchLocation(since)
+                    locationProvider.keepPace()
                 }
             }
         }
@@ -376,13 +427,13 @@ class DetectionService : LifecycleService() {
                 store.pruneExpired()
             }
         }
-        // The level alone decides a vibration. Collected apart from the
-        // notification below: that one is slowed down, and a buzz must not be.
+        // Collected apart from the notification below: that one is slowed down,
+        // and a buzz must not be.
         alertJob?.cancel()
         alertJob = lifecycleScope.launch {
-            store.threatLevel.collect { tier ->
-                val buzz = alertGate.onLevel(tier, store.events.value.firstOrNull())
-                if (buzz && settings.vibrateOnAlert.value) vibrateForTier(tier)
+            store.events.collect { events ->
+                val tier = alertGate.onEvents(events)
+                if (tier != null && settings.vibrateOnAlert.value) vibrateForTier(tier)
             }
         }
         // The notification says the level and the top detection. A radio device
@@ -398,12 +449,8 @@ class DetectionService : LifecycleService() {
         // the pause below kept it on the lock screen for its full second.
         observerJob?.cancel()
         observerJob = lifecycleScope.launch {
-            store.events.map { events ->
-                val top = events.firstOrNull()
-                NotificationContent(
-                    ThreatLevel.fromScore(events.maxOfOrNull { it.score } ?: 0),
-                    top?.score, top?.label
-                )
+            combine(store.events, _coverage) { events, coverage ->
+                notificationFor(events, coverage)
             }.distinctUntilChanged().conflate().collect { content ->
                 getSystemService(NotificationManager::class.java)
                     ?.notify(NOTIFICATION_ID, buildNotification(content))
@@ -445,6 +492,14 @@ class DetectionService : LifecycleService() {
                     if (enabled) overlayManager.show() else overlayManager.hide()
                 }
         }
+    }
+
+    private fun coverageOf(sources: Set<DetectionSource>): ScanCoverage =
+        ScanCoverage.of(sources.associateWith { SourceHealth.flowFor(it).value.status })
+
+    private fun notificationFor(events: List<DetectionEvent>, coverage: ScanCoverage): NotificationContent {
+        val (state, text) = StatusWords.forNotification(events, coverage, getString(R.string.notification_text))
+        return NotificationContent(ThreatLevel.fromScore(events.maxOfOrNull { it.score } ?: 0), state, text)
     }
 
     /** Health rows for the sources that have no scan of their own. */
@@ -506,12 +561,15 @@ class DetectionService : LifecycleService() {
         )) {
             if (!on) continue
             val now = SourceHealth.flowFor(source).value
+            // Nothing to add: with a position it would not be looking either.
+            if (now.status == SourceHealth.Status.NOT_SET_UP) continue
             val noted = locationNotes[source]
             // Something else has written the row since: it has a fix and polled.
             if (noted != null && now.message != noted.second) locationNotes.remove(source)
-            if (missing && waited) {
+            // A first fix is given its time. With Location off none is coming.
+            if (missing && (waited || !locationOn)) {
                 // AIRCRAFT also lists drones, which the radios hear without a
-                // position, so its row stays up and carries a note instead.
+                // position. Its row shows those whatever it says here.
                 val drones = source == DetectionSource.AIRCRAFT
                 val note = when {
                     !locationOn && drones -> "Location is off — aircraft are not checked, drones still are"
@@ -521,7 +579,11 @@ class DetectionService : LifecycleService() {
                 if (now.message != note) {
                     val before = locationNotes[source]?.first ?: now
                     locationNotes[source] = before to note
-                    SourceHealth.record(source, ok = locationOn || drones, message = note)
+                    SourceHealth.record(
+                        source,
+                        if (locationOn) SourceHealth.Status.WAITING else SourceHealth.Status.FAILED,
+                        note
+                    )
                 }
             } else if (!missing && locationNotes.containsKey(source)) {
                 // Back to what it said before, until its next poll says better.
@@ -554,6 +616,8 @@ class DetectionService : LifecycleService() {
         locationJob?.cancel(); locationJob = null
         overlayJob?.cancel(); overlayJob = null
         ridersOffJob?.cancel(); ridersOffJob = null
+        coverageJob?.cancel(); coverageJob = null
+        paceJob?.cancel(); paceJob = null
         locationWatchJob?.cancel(); locationWatchJob = null
         locationNotes.clear()
         if (classicStarted) { classicScanner.stop(); classicStarted = false }
@@ -572,6 +636,8 @@ class DetectionService : LifecycleService() {
         _mapPoints.value = emptyList()
         _location.value = null
         _locating.value = false
+        _asked.value = emptySet()
+        _coverage.value = ScanCoverage()
         alertGate.reset()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -649,12 +715,7 @@ class DetectionService : LifecycleService() {
             this, 0, openIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = "OVERWATCH  •  ${tier.name}"
-        val text = if (content.score != null && content.label != null) {
-            "${content.score}  •  ${content.label}"
-        } else {
-            getString(R.string.notification_text)
-        }
+        val title = "OVERWATCH  •  ${content.state}"
         // Higher importance for ORANGE/RED so the system surfaces it more
         // aggressively (heads-up notification, etc.). The channel was created
         // with LOW; on supported versions this priority is best-effort.
@@ -665,7 +726,7 @@ class DetectionService : LifecycleService() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(content.text)
             .setSmallIcon(R.drawable.ic_stat_radar)
             .setOngoing(true)
             .setContentIntent(pi)
