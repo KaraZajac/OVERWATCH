@@ -1,5 +1,7 @@
 package org.soulstone.overwatch.fusion
 
+import org.soulstone.overwatch.find.Motion
+
 /**
  * One observation from one source at one moment.
  *
@@ -19,6 +21,8 @@ package org.soulstone.overwatch.fusion
  *        ask to ignore every one of them (COMMERCIAL families and TRACKER makes, whose
  *        Bluetooth addresses change, so a rule on one address does not last); null
  *        everywhere else. See [IgnoreRule].
+ * @param stayedMs for a TRACKER, how long it has been near without a break; null elsewhere
+ * @param motion for a plane or helicopter, how it was moving at [lat], [lon]
  */
 data class DetectionEvent(
     val source: DetectionSource,
@@ -31,7 +35,9 @@ data class DetectionEvent(
     val lon: Double? = null,
     val distanceMeters: Float? = null,
     val timestampMs: Long = System.currentTimeMillis(),
-    val kind: DetectionKind? = null
+    val kind: DetectionKind? = null,
+    val stayedMs: Long? = null,
+    val motion: Motion? = null
 ) {
     val level: ThreatLevel get() = ThreatLevel.fromScore(score)
     val hasGeo: Boolean get() = lat != null && lon != null

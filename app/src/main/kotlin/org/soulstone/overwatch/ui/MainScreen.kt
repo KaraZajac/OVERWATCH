@@ -73,6 +73,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.soulstone.overwatch.data.settings.Settings
+import org.soulstone.overwatch.find.FindRules
 import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
 import org.soulstone.overwatch.fusion.IgnoreRule
@@ -110,6 +111,8 @@ fun MainScreen(
      *  is being left out of it. */
     ignoredCount: Int = 0,
     onIgnore: (IgnoreRule) -> Unit = {},
+    /** Open the Find screen on a detection. */
+    onFind: (DetectionEvent) -> Unit = {},
     onStartStop: () -> Unit,
     onOpenSettings: () -> Unit,
     canStart: Boolean,
@@ -294,13 +297,22 @@ fun MainScreen(
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
+                if (events.any { it.visibleAt(detectionRadiusM.toFloat()) && FindRules.canOpen(it) }) {
+                    Text(
+                        text = "Tap a detection to find it.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 SourcesPanel(
                     events = events,
                     viewRangeM = detectionRadiusM,
                     running = running,
                     switchedOn = switchedOn,
-                    onIgnoreRequest = { ignoreTarget = it }
+                    onIgnoreRequest = { ignoreTarget = it },
+                    onFind = onFind
                 )
                 if (ignoredCount > 0) {
                     // Said here because an ignore list is easy to forget, and a
@@ -745,7 +757,8 @@ private fun SourcesPanel(
     viewRangeM: Int,
     running: Boolean,
     switchedOn: Set<DetectionSource>,
-    onIgnoreRequest: (DetectionEvent) -> Unit
+    onIgnoreRequest: (DetectionEvent) -> Unit,
+    onFind: (DetectionEvent) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         DetectionSource.values().forEach { source ->
@@ -758,7 +771,8 @@ private fun SourcesPanel(
                     else "nothing within $viewRangeM m, ${hidden.size} farther out",
                 running = running,
                 switchedOn = source in switchedOn,
-                onIgnoreRequest = onIgnoreRequest
+                onIgnoreRequest = onIgnoreRequest,
+                onFind = onFind
             )
             Spacer(Modifier.height(8.dp))
         }
@@ -781,7 +795,8 @@ private fun SourceRow(
     nothingShown: String,
     running: Boolean,
     switchedOn: Boolean,
-    onIgnoreRequest: (DetectionEvent) -> Unit
+    onIgnoreRequest: (DetectionEvent) -> Unit,
+    onFind: (DetectionEvent) -> Unit
 ) {
     val health by SourceHealth.flowFor(source).collectAsState()
     val looking = running && switchedOn && health.status == SourceHealth.Status.OK
@@ -850,7 +865,7 @@ private fun SourceRow(
             // drones' Remote ID still arrives by radio. Show what it has.
             if (events.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                EventList(source, events, onIgnoreRequest)
+                EventList(source, events, onIgnoreRequest, onFind)
             } else if (looking) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -874,11 +889,12 @@ private fun SourceRow(
 private fun EventList(
     source: DetectionSource,
     events: List<DetectionEvent>,
-    onIgnoreRequest: (DetectionEvent) -> Unit
+    onIgnoreRequest: (DetectionEvent) -> Unit,
+    onFind: (DetectionEvent) -> Unit
 ) {
     var expanded by rememberSaveable(source) { mutableStateOf(false) }
     val shown = if (expanded) events else events.take(COLLAPSED_ROWS)
-    shown.forEach { e -> EventRow(e, onIgnoreRequest) }
+    shown.forEach { e -> EventRow(e, onIgnoreRequest, onFind) }
     if (events.size > COLLAPSED_ROWS) {
         Text(
             text = if (expanded) "show fewer" else "+${events.size - COLLAPSED_ROWS} more",
@@ -895,7 +911,11 @@ private fun EventList(
 private const val COLLAPSED_ROWS = 3
 
 @Composable
-private fun EventRow(e: DetectionEvent, onIgnoreRequest: (DetectionEvent) -> Unit) {
+private fun EventRow(
+    e: DetectionEvent,
+    onIgnoreRequest: (DetectionEvent) -> Unit,
+    onFind: (DetectionEvent) -> Unit
+) {
     val ctx = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -907,7 +927,14 @@ private fun EventRow(e: DetectionEvent, onIgnoreRequest: (DetectionEvent) -> Uni
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
-            modifier = Modifier.weight(1f, fill = true)
+            modifier = Modifier
+                .weight(1f, fill = true)
+                .then(
+                    if (!FindRules.canOpen(e)) Modifier
+                    else Modifier.clickable(onClickLabel = "Find it", role = Role.Button) { onFind(e) }
+                )
+                // Inside the click area: a line of 11 sp is no target for a thumb.
+                .padding(vertical = 8.dp)
         )
         if (e.hasGeo) {
             IconButton(

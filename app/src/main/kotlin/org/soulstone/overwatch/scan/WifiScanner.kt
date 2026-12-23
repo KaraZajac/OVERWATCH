@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.soulstone.overwatch.data.targets.HackerTargets
@@ -24,6 +23,7 @@ import org.soulstone.overwatch.data.targets.MicTargets
 import org.soulstone.overwatch.data.targets.Patterns
 import org.soulstone.overwatch.data.targets.RemoteId
 import org.soulstone.overwatch.data.targets.WifiOuis
+import org.soulstone.overwatch.find.Finding
 import org.soulstone.overwatch.fusion.ConfidenceEngine
 import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
@@ -71,6 +71,9 @@ class WifiScanner(
         private const val TAG = "WifiScanner"
         private const val ALARM_THRESHOLD = 40
         private const val SCAN_INTERVAL_MS = 35_000L
+        /** While the Find screen follows something over WiFi, on a phone that lets
+         *  an app scan as often as it likes. */
+        private const val FOLLOW_INTERVAL_MS = 5_000L
         /** Refused scans in a row before the row says so. One or two is ordinary:
          *  the radio was busy, or another app had just scanned. */
         private const val REFUSALS_BEFORE_WARNING = 3
@@ -137,11 +140,19 @@ class WifiScanner(
                 }
                 refused = if (ok) 0 else refused + 1
                 recordHealth(mgr, refused)
-                delay(SCAN_INTERVAL_MS)
+                Finding.pause(SCAN_INTERVAL_MS, FOLLOW_INTERVAL_MS) { Finding.overWifi && !throttled(mgr) }
             }
         }
         Log.i(TAG, "WiFi scan started (interval=${SCAN_INTERVAL_MS}ms)")
         return true
+    }
+
+    /** Whether Android limits how often an app may scan: from Android 9, unless the
+     *  user has turned "Wi-Fi scan throttling" off in Developer options. An app can
+     *  ask about that from Android 11. */
+    private fun throttled(mgr: WifiManager): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> mgr.isScanThrottleEnabled
+        else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     }
 
     /** What is known, this round, about whether results can arrive at all. */
@@ -210,6 +221,8 @@ class WifiScanner(
 
         for (r in results) {
             val bssid = r.BSSID ?: continue
+            // With its own time: by the end of a scan it was heard some seconds ago.
+            Finding.heard(bssid, r.level, wifi = true, atMs = r.timestamp / 1000)
             val ssid = readSsid(r)
 
             // ESP32 Marauder's wardrive decoy is a fake "Flock" network: report the

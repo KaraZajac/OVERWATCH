@@ -19,18 +19,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.soulstone.overwatch.data.cache.LocationTraces
 import org.soulstone.overwatch.data.settings.IgnoreList
 import org.soulstone.overwatch.data.settings.Settings
+import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
 import org.soulstone.overwatch.service.DetectionService
+import org.soulstone.overwatch.ui.FindScreen
 import org.soulstone.overwatch.ui.MainScreen
 import org.soulstone.overwatch.ui.SettingsScreen
 import org.soulstone.overwatch.ui.theme.OverwatchTheme
@@ -173,9 +178,13 @@ class MainActivity : ComponentActivity() {
             }
             OverwatchTheme(mode = themeMode) {
                 var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
+                var finding by remember { mutableStateOf<DetectionEvent?>(null) }
+                // Keeps the main screen as it was left, the sheet open and scrolled:
+                // whoever comes back from the Find screen came from a row in it.
+                val screens = rememberSaveableStateHolder()
 
                 when (screen) {
-                    Screen.MAIN -> {
+                    Screen.MAIN -> screens.SaveableStateProvider(Screen.MAIN.name) {
                         val running by DetectionService.running.collectAsState()
                         val events by DetectionService.store.events.collectAsState()
                         val threat by DetectionService.store.threatLevel.collectAsState()
@@ -253,8 +262,28 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
-                            onOpenSettings = { screen = Screen.SETTINGS }
+                            onOpenSettings = { screen = Screen.SETTINGS },
+                            onFind = { finding = it; screen = Screen.FIND }
                         )
+                    }
+                    Screen.FIND -> {
+                        val running by DetectionService.running.collectAsState()
+                        val ticking by settings.findTicks.collectAsState()
+                        val target = finding
+                        if (target == null || !running) {
+                            // The scan was stopped, or the activity made again
+                            // (a change of theme does that): nothing to follow.
+                            LaunchedEffect(Unit) { screen = Screen.MAIN }
+                        } else {
+                            BackHandler { screen = Screen.MAIN }
+                            FindScreen(
+                                activity = this@MainActivity,
+                                first = target,
+                                ticking = ticking,
+                                onTickingChange = { settings.setFindTicks(it) },
+                                onBack = { screen = Screen.MAIN }
+                            )
+                        }
                     }
                     Screen.SETTINGS -> {
                         // Route system back into MAIN instead of letting the
@@ -324,7 +353,7 @@ class MainActivity : ComponentActivity() {
         startActivity(intent)
     }
 
-    private enum class Screen { MAIN, SETTINGS }
+    private enum class Screen { MAIN, SETTINGS, FIND }
 
     private companion object {
         /** A permission request answered faster than this showed no dialog. */

@@ -39,6 +39,7 @@ import org.soulstone.overwatch.data.location.LocationProvider
 import org.soulstone.overwatch.data.cache.LocationTraces
 import org.soulstone.overwatch.data.settings.IgnoreList
 import org.soulstone.overwatch.data.settings.Settings
+import org.soulstone.overwatch.find.Finding
 import org.soulstone.overwatch.fusion.AlertGate
 import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
@@ -150,6 +151,12 @@ class DetectionService : LifecycleService() {
         private const val FIX_STALE_MS = 5 * 60_000L
         private const val LOCATION_WATCH_MS = 15_000L
 
+        /** When an alert last vibrated, elapsed real time. The Find screen's ticks
+         *  keep clear of it: on older versions one would cut the alert short. */
+        @Volatile
+        var lastAlertMs = 0L
+            private set
+
         private val overlayNudge = MutableStateFlow(0)
 
         /** Ask a running scan to look again at whether it may draw the floating
@@ -182,6 +189,7 @@ class DetectionService : LifecycleService() {
     private var ridersOffJob: Job? = null
     private var coverageJob: Job? = null
     private var paceJob: Job? = null
+    private var followJob: Job? = null
     private var locationWatchJob: Job? = null
     /** Whether Location was on at the watch's last look. */
     private var locationWasOn = true
@@ -392,6 +400,14 @@ class DetectionService : LifecycleService() {
             }
         }
 
+        followJob?.cancel()
+        if (_locating.value) {
+            followJob = lifecycleScope.launch {
+                Finding.target.map { it != null }.distinctUntilChanged()
+                    .collect { locationProvider.setFollowing(it) }
+            }
+        }
+
         // The four switches that are read per advert apply at once. Turned off,
         // what the source had already found goes too: left alone it stood, and
         // held the level, for the five minutes a detection is kept.
@@ -487,10 +503,12 @@ class DetectionService : LifecycleService() {
         // again once it has been.
         overlayJob?.cancel()
         overlayJob = lifecycleScope.launch {
-            settings.overlayEnabled.combine(overlayNudge) { enabled, _ -> enabled }
-                .collect { enabled ->
-                    if (enabled) overlayManager.show() else overlayManager.hide()
-                }
+            // Not over the Find screen: that is the app itself, in front, and the
+            // bubble sat on its dial. Nothing is dropped from what is combined: the
+            // nudge has to get through although the answer is the same as before.
+            val finding = Finding.target.map { it != null }.distinctUntilChanged()
+            combine(settings.overlayEnabled, overlayNudge, finding) { enabled, _, open -> enabled && !open }
+                .collect { show -> if (show) overlayManager.show() else overlayManager.hide() }
         }
     }
 
@@ -618,6 +636,7 @@ class DetectionService : LifecycleService() {
         ridersOffJob?.cancel(); ridersOffJob = null
         coverageJob?.cancel(); coverageJob = null
         paceJob?.cancel(); paceJob = null
+        followJob?.cancel(); followJob = null
         locationWatchJob?.cancel(); locationWatchJob = null
         locationNotes.clear()
         if (classicStarted) { classicScanner.stop(); classicStarted = false }
@@ -667,6 +686,7 @@ class DetectionService : LifecycleService() {
             )
             ThreatLevel.GREEN -> return
         }
+        lastAlertMs = SystemClock.elapsedRealtime()
         // Marked as an alarm. With no usage given Android treats a vibration as
         // unimportant: it is dropped in Battery Saver, and from Android 13 it
         // follows the "media vibration" setting. The buzz is the alert here.

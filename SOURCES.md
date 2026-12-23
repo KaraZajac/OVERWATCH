@@ -400,11 +400,14 @@ ADSBexchange, adsb.fi, adsb.lol and airplanes.live do not filter.
   ones — **both shapes occur**, and reading only one silently returns zero
   aircraft. The parser accepts either.
 - Fields used: `hex` (ICAO 24-bit address), `flight`, `lat`, `lon`, `alt_baro`,
-  `gs`, `track`, `r` (registration), `t` (type).
+  `gs`, `track`, `r` (registration), `t` (type), and since v0.7.0 `seen_pos`, the
+  position's age in seconds (seen in adsb.fi's replies, 2026-12-23).
 - `alt_baro` is the **string** `"ground"` for parked aircraft, so a naive
   integer read reports that as 0 ft.
 - Rapid sequential queries across many metros get refused; the app polls once
-  per minute from one point, well inside courtesy limits.
+  per minute from one point, well inside courtesy limits. While the Find screen
+  (§4.5) is open on an aircraft it polls every 15 seconds instead, with the same
+  request: what the feeds learn is the same grid square, more often.
 - **A 2xx that does not parse falls through to the second feed** (v0.6.1). Both
   feeds send an empty array for empty sky (adsb.fi as `aircraft`, adsb.lol as
   `ac`; checked 2026-11-12), so a reply with neither array is not a result.
@@ -1056,7 +1059,7 @@ are replaced whole (camera map, Waze, ADS-B) are not held, so a distance-driven
 score always follows the latest fix.
 
 **Vibration** (`fusion/AlertGate.kt`). Two things vibrate: a rise in the tier, and,
-since v0.6.4, any detection that reaches ORANGE or RED, also while something else
+since v0.7.0, any detection that reaches ORANGE or RED, also while something else
 has the tier there. Through v0.6.3 only the first did. A radio detection holds the
 tier for five minutes after it was last heard, so Ray-Ban Meta glasses at 84
 silenced an Axon address at 80 for all of that time (shown on the JVM with the
@@ -1087,7 +1090,7 @@ out that second is never half old and half new.
 
 All of these numbers are choices, not measurements.
 
-**What an empty list is worth (v0.6.4).** `fusion/ScanCoverage.kt` keeps count of
+**What an empty list is worth (v0.7.0).** `fusion/ScanCoverage.kt` keeps count of
 the sources a scan was asked to run: looking, still to answer, or not able to
 look. Green means that all of them have looked. Otherwise the circle and the
 bubble are gray, the notification says `CHECKING` or `LIMITED`, and the line under
@@ -1301,6 +1304,102 @@ A rule belongs to one source and takes one of two forms:
   the addresses of your own gear and the ids of the cameras on your own street
   say between them whose phone this is and where it lives (§5.3).
 
+### 4.5 Finding one
+
+`find/`, `ui/FindScreen.kt`; added in v0.7.0. Tapping a row opens a screen that leads
+to that one detection. What it has to go by depends on the source:
+
+| Detection | Way | From |
+|---|---|---|
+| Mapped camera, police report | an arrow and a distance | its coordinates and your GPS fix |
+| Police aircraft | the same; the position is asked for every 15 s and moved on along its course for up to 20 s | `lat`, `lon`, `gs`, `track`, `seen_pos` |
+| Drone | the same, and its signal | the position in its own Remote ID (§3.9) |
+| Anything heard over Bluetooth | a direction worked out from the signal, and closer or farther | signal strength, compass and steps |
+| Anything heard over Wi-Fi | how strong it is, no direction | one reading about every 35 s (§5.2) |
+| A card skimmer, a flood of pop-ups or beacons | not offered | looked for every 3 minutes; no one transmitter |
+
+**The arrow** points along the bearing from the fix to the target, less the way the
+phone faces, corrected from magnetic to true north. In a vehicle (3.2 m/s or more) it
+goes by the direction of travel, since a compass in a car reads the car. Closer than
+the fix's own accuracy, or 8 m, there is no arrow: the direction would be a coin toss.
+The way the phone faces is read off its top edge and its back together
+(`find/Facing.kt`), because Android's own heading is that of the top edge, which means
+nothing in a phone held upright.
+
+**The direction from a signal** (`find/SourceFinder.kt`). A phone has no
+direction-finding antenna, and Android's ranging interfaces need the other device to
+take part. What it has is the person holding it: a body takes 10 to 15 dB off a 2.4 GHz
+signal from behind. So the screen asks for one slow turn on the spot. Each reading is
+kept with where it was taken and which way the person faced, and all of them are held
+against 660 places the transmitter could be (60 directions, 11 distances): what should
+the level have been from there, with the path loss, the body in the way and an unknown
+transmit power? The answer is the narrowest wedge that holds 80% of the likelihood.
+
+- **It says how sure it is.** A direction is shown when the wedge is within 60 degrees
+  to either side after most of a turn, with the figure ("give or take 40°"). Otherwise
+  the screen says it cannot tell, and to walk ten steps and turn again.
+- **Fading is not noise.** A hundred readings on one spot are one opinion a hundred
+  times over. Readings are pooled by place (2 m) and direction (15°), and the pools'
+  errors are treated as related to their neighbours', so only moving makes it surer.
+- **Silence is a reading.** From 30 m a small tag is heard facing it and not at all
+  with the back turned. A packet that was due and did not come counts as a weak one,
+  and several in a row as weaker still.
+- **The whole walk counts**, older readings for less: they lose worth with time, since
+  the thing may have moved, and with distance walked, since steps are counted and not
+  measured.
+- **Steps** come from the accelerometer (`find/StepCounter.kt`). Android's step sensor
+  would need the physical-activity permission from Android 10; this needs none.
+
+**"It's moving with you"** appears when the signal has stayed strong and steady over
+70 m of ground. Something that stays put is strong in one place only, so this one is
+in the bag, on the person or in the car. Fifteen seconds after they stop, the search
+starts afresh from there.
+
+**Trackers wait ten minutes.** A TRACKER row opens on a notice until the tag has stayed
+near for the ten minutes that make it "following" (§3.11). A tag away from its owner is
+often on something they lost, and *Snatcher* (below) was written to show that a phone
+can lead a thief to it.
+
+**What it was measured against.** Two published field tests of the same idea:
+
+| | Setting | Result |
+|---|---|---|
+| *Borealis* (Zhang et al., MobiCom 2011) | turning once with a phone, Wi-Fi access points | direction within 30° at 80% of places in the open, 50° among buildings, 65° with no line of sight |
+| *Snatcher* (Ren et al., CCS 2026, arXiv 2606.21067) | an unmodified Android phone, silent Bluetooth devices sending every 2 s | found from 10, 20 and 30 m in 100, 100 and 90% of runs, in 73, 111 and 150 s |
+
+The app's own classes were then put through simulated searches: a person with a phone
+does what the screen says, in a world whose body shadow, fading, signal by distance and
+packet loss are set to those two papers' measurements, with errors in step length and
+compass. How much walls and reflections add indoors and among buildings is partly
+assumed. Eighty searches per line, none of them used for tuning, five
+minutes at most:
+
+| Setting | Device | Found | In |
+|---|---|---|---|
+| open, from 10 / 20 / 30 m | *Snatcher*'s, every 2 s | 100 / 93 / 88% | 85 / 139 / 168 s |
+| indoors, from 10 / 20 / 30 m | the same | 86 / 70 / 61% | 100 / 158 / 207 s |
+| open, 30 m | 9 dB weaker, every 2 s | 71% | 166 s |
+| among buildings, 20 m | 9 dB weaker, every 2 s / 0.3 s | 69 / 80% | 153 / 100 s |
+| indoors, 12 m | 9 dB weaker, every 2 s / 0.3 s | 83 / 91% | 117 / 80 s |
+| any of the "weaker" cases | carried by someone strolling about at 0.5 m/s | 24% | 117 s |
+
+The wedge held the device 79 to 82% of the time it was shown (it claims 80), and
+pointed more than 90° wrong 13 to 14% of the time, mostly indoors and among buildings.
+"Getting closer" and "Getting farther away" were right 85 to 89% of the time. **With
+somebody who is walking about, the direction is right about as often, but they have
+moved on by the time you get there.**
+
+The step counter was run over the HAPT recordings (30 people, a phone at the waist, 50
+readings a second): it counts 2% more steps than the walking pace in the same
+recordings, and 47 in over two hours of sitting, standing and lying. A phone held in
+the hand has not been checked.
+
+**Not tested on a real phone with a real device.** Every figure for the signal part is
+simulated, or comes from other people's phones. The arrow, the wording, the sensors,
+the ten-minute rule and the vibration were seen working on the API 36 emulator, with a
+virtual Bluetooth device whose level followed the way the emulated phone was turned
+(§6).
+
 ---
 
 ## 5. Platform constraints that shape the radio sources
@@ -1489,7 +1588,7 @@ failed.
   location fix yet…"). A fix more than 5 minutes old, or any fix once Location
   is off, is withdrawn, so no source goes on measuring from where the phone was.
   Observed on the emulator; see §6.
-- **How often a position comes (v0.6.4).** `data/location/FixPace.kt`. Every 15 s,
+- **How often a position comes (v0.7.0).** `data/location/FixPace.kt`. Every 15 s,
   as before, or every second while the phone moves at 6 m/s (13 mph) or more, or
   did in the last 2 minutes, *and* a mapped camera (1.2 km) or a police report
   (2 km) is in reach. An ALPR is ORANGE inside about 110 m, and 15 s is 300 m at
@@ -1498,6 +1597,17 @@ failed.
   and all reached RED with the new one, up to 100 mph. The online sources learn
   nothing more from it: what they are sent changes with the grid square, not with
   the fix. What it costs in battery on a drive has not been measured.
+  With the Find screen open positions also come every second, moving or not.
+- **Following one device (v0.7.0).** Over Bluetooth it costs no extra scan: the full
+  scan already reports every advert, and the Find screen is handed those of the one
+  address (`find/Finding.kt`), including any that score too low to be stored. A device
+  that changes its address is lost at that moment and has to be picked from the list
+  again; a tag away from its owner keeps its address for a day (DULT draft, §3.5.1).
+  Over Wi-Fi the limit above holds, one reading every 35 s, unless the user has turned
+  **Wi-Fi scan throttling** off in Android's Developer options; then the app scans every
+  5 s while something is being followed over Wi-Fi, and only then
+  (`WifiManager.isScanThrottleEnabled`, Android 11 and later). Both seen on the API 36
+  emulator.
 - **Android 14+ foreground-service types** are mandatory:
   `connectedDevice` for the radio scanners and `location` for the map/feed
   sources. Both are declared and both are passed at `startForeground` time.
@@ -1523,6 +1633,10 @@ still be attached when scanning stops. So the file is never deleted out from
 under it. Tiles are purged through that same connection, then `VACUUM` rewrites
 the file, so deleted rows don't linger in free pages.
 
+**The Find screen (v0.7.0) writes nothing down.** The readings, the steps and the way
+faced are held in memory, start afresh after twenty seconds in the background and are
+gone when the screen closes. Nothing of them is logged or sent.
+
 **The ignore list (v0.6.1) is the one record meant to stay.** It is kept until
 its rules are removed, across stops and restarts, and it holds what was ignored:
 device addresses, camera node ids, aircraft hex codes, and the label each row
@@ -1544,7 +1658,7 @@ Every online destination, and the most each one learns:
 
 | Destination | What it learns | How often |
 |---|---|---|
-| ADS-B feeds (`opendata.adsb.fi`, `api.adsb.lol`) | the centre of your 1 km grid square | every 60 s while scanning |
+| ADS-B feeds (`opendata.adsb.fi`, `api.adsb.lol`) | the centre of your 1 km grid square | every 60 s while scanning, every 15 s while the Find screen follows an aircraft |
 | OpenWeb Ninja (default Waze backend) | the centre of your 1 km grid square, tied to your API key | every 240 s |
 | Waze (direct backend, opt-in) | the centre of your 1 km grid square, tied to an anonymous account; `ClientInfo` gets that centre jittered | every 60 s |
 | Overpass (`overpass.deflock.org`, `overpass-api.de`) | which 0.05° (~5.5 km) cell you are in | at start, then when your 1.2 km circle reaches past the loaded box, for a cell not yet fetched this scan; a failure is retried after 60 s |
@@ -1611,8 +1725,8 @@ the official v0.6.3 and kept its data (API 36 emulator, 2026-12-21). Releases we
 debug builds too, whose private files a computer can read once USB debugging is
 allowed (`adb shell run-as`).
 
-From v0.6.4 (not yet released) on, releases are built without a key and signed on the
-maintainer's machine, with a key that is in neither the repository nor GitHub
+Since v0.7.0 releases are built without a key and signed on the maintainer's
+machine, with a key that is in neither the repository nor GitHub
 (`scripts/sign-release.sh`). `signing/lineage` is the old key's signed statement that
 the new one takes over (APK signature scheme v3, "proof of rotation"), so an
 installed v0.6.3 updates without an uninstall, and an APK signed with the old key
@@ -1627,10 +1741,12 @@ found on the way:
 - Android 8 (API 26 and 27) does not know lineages. It still sees the old key, and
   a fake update would still install there.
 
-Tested with the real key, going from the official v0.6.3 to v0.6.4 and then trying a
-public-key build on top (emulators, 2026-12-21):
+Tested with the real key, going from the official v0.6.3 to the new one and then trying
+a public-key build on top (emulators, 2026-12-21). The new one was a build numbered
+v0.6.4, which was never released: v0.7.0 has all of its changes and is signed the same
+way. v0.7.0 was tried on Android 16, with the same result (2026-12-23):
 
-| Android | v0.6.4 over v0.6.3 | Public-key build after that |
+| Android | New key over v0.6.3 | Public-key build after that |
 |---|---|---|
 | 8.0 (API 26) | installs, under the old key | **installs** |
 | 9 (API 28) | installs, new key | refused |
@@ -1673,10 +1789,24 @@ coordinates **and** an `et=` age — a large age means the fix did not land. A
 reboot resets the `appops` grant, and the argument order differs between the two
 methods, which is easy to transpose.
 
-**What the emulator is good for, and not.** It hears no Bluetooth advertisers,
-so nothing radio-driven can be seen end to end on it: no BLE detection, no
-pass bonus, no tracker stay, no vibration on a device whose score flaps. What it
-does show is the scanners' lifecycle under a running scan:
+**What the emulator is good for.** Left alone it hears no Bluetooth advertisers, and
+through v0.6.3 this section said nothing radio-driven could be seen on it. It can
+(v0.7.0). The emulator's radios are simulated by `netsimd`, which accepts further
+virtual Bluetooth controllers on a plain TCP socket (`hci.port` in
+`/run/user/<uid>/netsim.ini`, emulator 37.2). A script that connects there and speaks
+HCI (reset, then set the parameters, address and data of an advertising set, and
+enable it) is a Bluetooth device in the emulator's world. With it, detections were
+seen end to end for the first time: smart glasses, an Axon body camera, an AirTag away
+from its owner through its ten minutes, and a drone's Remote ID with its position.
+Three things to know: the level it is heard at is the TX power it asks for plus 41 dB;
+a controller left idle for a second or two stops answering, so keep sending it
+something; and `NETSIM_ARGS="--wifi-ssid Flock-85FE01"` in the emulator's environment
+renames its access point, which gives a Wi-Fi detection. To turn the emulated phone
+about, set `acceleration`, `magnetic-field` and `gyroscope-uncalibrated` with the
+console's `sensor set`: Android works its rotation vector out from the uncalibrated
+gyroscope.
+
+A radio with nobody in it still shows the scanners' lifecycle under a running scan:
 
 ```sh
 adb shell svc bluetooth disable|enable            # the BLE row, and the v0.6.0 crash
@@ -1689,7 +1819,7 @@ adb logcat -s BleScanner                          # one line per scan start, and
 ```
 
 `dumpsys bluetooth_manager` is how to count scan starts against the limit in
-§5.2. Because nothing is ever heard, the full scan is started over every 2
+§5.2. When nothing is ever heard, the full scan is started over every 2
 minutes there (the second rule under "BLE scan time limit" in §5.2), which is
 that rule seen working and nothing to worry about. The first-run permission
 dialogs can be replayed without reinstalling:
@@ -1743,6 +1873,12 @@ Reference projects studied while building (kept under a gitignored `REFERENCES/`
   **wifipumpkin3** and the other tools in §3.10 — HACKER; **SquachWatch-CYD**
   (GPL-3.0) — the comparison that started it; the IEEE MA-L/MA-M/MA-S CSVs and
   the Bluetooth SIG assigned numbers (2026-11-01) for every block and number.
+- **v0.7.0's Find screen** (methods and figures only; none of this code is in
+  OVERWATCH): Z. Zhang et al., *I Am the Antenna: Accurate Outdoor AP Location using
+  Smartphones* (MobiCom 2011), the turn on the spot; Z. Ren et al., *Snatcher: Apple
+  Find My Network Exposes Your Lost Devices To Strangers* (CCS 2026, arXiv 2606.21067),
+  judging by the whole walk, and the case for making trackers wait; the *HAPT* dataset
+  (UCI Machine Learning Repository 341, CC BY 4.0), for checking the step counter.
 - **highway-radar-sabre-plus** (MIT) — the Waze RT protocol layer. The only
   reference that is *vendored* rather than studied: `scan/wazert/*.java` (apart
   from `WazeRtFetcher.java`, OVERWATCH's own driver modelled on upstream's) and

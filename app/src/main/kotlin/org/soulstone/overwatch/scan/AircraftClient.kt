@@ -35,7 +35,8 @@ import org.soulstone.overwatch.data.location.PositionCloak
  * queries and adsb.lol) — verified both shapes live 2026-09-17, and the parser
  * accepts either because reading only one silently returns zero aircraft.
  * Fields used: `hex` (the ICAO address matched against [LeAircraft]), `flight`,
- * `lat`, `lon`, `alt_baro`, `gs`, `track`, `r` (registration), `t` (type).
+ * `lat`, `lon`, `alt_baro`, `gs`, `track`, `seen_pos` (the position's age), `r`
+ * (registration), `t` (type).
  */
 class AircraftClient {
 
@@ -62,7 +63,9 @@ class AircraftClient {
         /** Barometric altitude in feet; null when the aircraft reports "ground". */
         val altitudeFt: Int?,
         val groundSpeedKt: Double?,
-        val trackDeg: Double?
+        val trackDeg: Double?,
+        /** How old [lat] and [lon] were when the feed answered, in seconds. */
+        val positionAgeS: Double = 0.0
     )
 
     sealed class FetchResult {
@@ -163,7 +166,8 @@ class AircraftClient {
                         altitudeFt = if (a.opt("alt_baro") is Number) a.optInt("alt_baro") else null,
                         groundSpeedKt = a.optDouble("gs", Double.NaN)
                             .takeIf { !it.isNaN() },
-                        trackDeg = a.optDouble("track", Double.NaN).takeIf { !it.isNaN() }
+                        trackDeg = a.optDouble("track", Double.NaN).takeIf { !it.isNaN() },
+                        positionAgeS = a.optDouble("seen_pos", 0.0).takeIf { it in 0.0..600.0 } ?: 0.0
                     )
                 )
             }

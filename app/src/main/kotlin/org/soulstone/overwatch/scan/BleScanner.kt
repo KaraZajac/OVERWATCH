@@ -34,6 +34,7 @@ import org.soulstone.overwatch.data.targets.Patterns
 import org.soulstone.overwatch.data.targets.RavenUuids
 import org.soulstone.overwatch.data.targets.RemoteId
 import org.soulstone.overwatch.data.targets.TrackerTargets
+import org.soulstone.overwatch.find.Finding
 import org.soulstone.overwatch.fusion.BleSpamDetector
 import org.soulstone.overwatch.fusion.ConfidenceEngine
 import org.soulstone.overwatch.fusion.DetectionEvent
@@ -659,6 +660,7 @@ class BleScanner(
         }
         val device = result.device
         val mac = device.address ?: return
+        Finding.heard(mac, result.rssi, wifi = false, atMs = lastResultAtMs)
         val record = result.scanRecord
         // The name this advert carries, when it carries one. device.name is the
         // Bluetooth stack's cache: empty the first time a device is heard, and
@@ -880,7 +882,8 @@ class BleScanner(
                 score = scored.score,
                 matchedMethods = scored.methods,
                 rssi = rssi,
-                kind = DetectionKind(m.kind.name, m.kind.label)
+                kind = DetectionKind(m.kind.name, m.kind.label),
+                stayedMs = dwellMs
             )
         )
     }
@@ -964,6 +967,9 @@ class BleScanner(
             if (drone.serial != null && other != null && other != drone.serial) {
                 store.remove(DetectionSource.AIRCRAFT, "rid:$other")
             }
+            // A drone is followed by what it calls itself: it can be heard from more
+            // than one address, and over both radios.
+            if (rssi != null) Finding.heard("rid:${id ?: transmitter}", rssi, wifi = transmitter.startsWith("wifi:"))
             store.submit(
                 DetectionEvent(
                     source = DetectionSource.AIRCRAFT,

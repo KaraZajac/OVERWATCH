@@ -10,7 +10,7 @@
 # Why there are two keys. Through v0.6.3 every release was signed with
 # debug.keystore, which is in this repository: anyone could build an "update" that
 # Android would install over the real app, with its data and its permissions.
-# Since v0.6.4 the key is private. signing/lineage is the old key's signed statement
+# Since v0.7.0 the key is private. signing/lineage is the old key's signed statement
 # that the new one takes its place, which is what lets an installed v0.6.3 update
 # without being removed first. After that update Android refuses anything signed
 # with the old key alone. That needs Android 9. Android 8 does not know about

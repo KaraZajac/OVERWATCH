@@ -95,6 +95,10 @@ class Settings private constructor(
     private val _vibrateOnAlert = MutableStateFlow(prefs.getBoolean(KEY_VIBRATE, true))
     val vibrateOnAlert: StateFlow<Boolean> = _vibrateOnAlert.asStateFlow()
 
+    /** Whether the Find screen vibrates faster as the signal grows. Set on that screen. */
+    private val _findTicks = MutableStateFlow(prefs.getBoolean(KEY_FIND_TICKS, true))
+    val findTicks: StateFlow<Boolean> = _findTicks.asStateFlow()
+
     // Off by default: OpenStreetMap's tile policy asks apps to cache tiles. The
     // camera cache is cleared on every stop regardless (LocationTraces).
     private val _clearTilesOnStop = MutableStateFlow(prefs.getBoolean(KEY_CLEAR_TILES, false))
@@ -150,6 +154,11 @@ class Settings private constructor(
         _vibrateOnAlert.value = v
     }
 
+    fun setFindTicks(v: Boolean) {
+        prefs.edit { putBoolean(KEY_FIND_TICKS, v) }
+        _findTicks.value = v
+    }
+
     fun setClearTilesOnStop(v: Boolean) {
         prefs.edit { putBoolean(KEY_CLEAR_TILES, v) }
         _clearTilesOnStop.value = v
@@ -177,6 +186,7 @@ class Settings private constructor(
         private const val KEY_LEGACY_WAZE_PROXY_TOKEN = "waze_proxy_token"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_VIBRATE = "vibrate_on_alert"
+        private const val KEY_FIND_TICKS = "find_ticks"
         private const val KEY_OVERLAY = "overlay_enabled"
         private const val KEY_CLEAR_TILES = "clear_tiles_on_stop"
 

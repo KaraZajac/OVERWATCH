@@ -35,6 +35,7 @@
     </a>
     <div class="nav-links">
       <a href="#detect">How it works</a>
+      <a href="#find">Find it</a>
       <a href="#sources">Sources</a>
       <a href="#tiers">Tiers</a>
       <a href="#screens">Screens</a>
@@ -53,7 +54,7 @@
   <div class="container hero-inner">
     <div class="hero-eyebrow">
       <span class="dot dot-pulse"></span>
-      v0.6.3 · Android · defensive
+      v0.7.0 · Android · defensive
     </div>
     <h1 class="hero-title">
       <span class="display-wordmark">OVERWATCH</span>
@@ -75,7 +76,7 @@
       <div class="stat-chip"><span class="num" data-target="8">0</span><span>sources</span></div>
       <div class="stat-chip stat-vfy"><span class="num" data-target="4">0</span><span>threat tiers</span></div>
       <div class="stat-chip"><span class="num" data-target="0">0</span><span>devices paired</span></div>
-      <div class="stat-chip"><span class="num" data-target="38">0</span><span>releases</span></div>
+      <div class="stat-chip"><span class="num" data-target="39">0</span><span>releases</span></div>
     </div>
 
     <div class="cta-row">
@@ -89,7 +90,7 @@
       </a>
     </div>
 
-    <p class="hero-warn">Defensive only. Debug-signed APK — sideload; no Play Store. <a href="https://github.com/KaraZajac/OVERWATCH">Read the README.</a></p>
+    <p class="hero-warn">Defensive only. Sideloaded APK; no Play Store. <a href="https://github.com/KaraZajac/OVERWATCH">Read the README.</a></p>
   </div>
 </header>
 
@@ -124,7 +125,8 @@
         drill-down. Lock the screen and the foreground notification keeps the
         tier live, though Android then allows only filtered Bluetooth scans, so
         MAC-prefix matches such as Axon's wait for the screen to wake. The phone
-        vibrates only when the threat <em>escalates</em>.
+        vibrates when the tier rises, and when anything <em>new</em> reaches
+        ORANGE or RED.
       </p>
     </div>
 
@@ -169,10 +171,10 @@
         <div class="annotation">
           <span class="anno-num">4</span>
           <div>
-            <strong>Escalation-only haptics</strong>
+            <strong>Buzzes for what's new</strong>
             <p>A short pulse for YELLOW, double for ORANGE, escalating triple
-            for RED — but only on <em>upward</em> transitions, so it never
-            nags you while a threat lingers.</p>
+            for RED. A threat that lingers stays quiet, and it can't hide the
+            next one to reach ORANGE or RED.</p>
           </div>
         </div>
         <div class="annotation" style="grid-column: 1 / -1">
@@ -183,6 +185,73 @@
             street: tap the crossed-out bell on a row and it stops raising the
             tier, vibrating and showing in the lists. Take it back any time in
             Settings. The list is stored encrypted on the phone.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ──────────────── FIND IT ──────────────── -->
+<section id="find" class="section section-feature reveal">
+  <div class="container">
+    <div class="section-head">
+      <span class="section-tag">find it</span>
+      <h2>Tap a detection. Walk to it.</h2>
+      <p class="lead">
+        Tap a row in the drill-down and a screen leads you to that one: by an
+        arrow where its position is known, by its signal where it is only heard.
+        It needs no extra permission, and nothing it learns is saved or sent.
+      </p>
+    </div>
+
+    <div class="feature-split">
+      <div class="phone-frame">
+        <img class="phone" src="img/overwatch-find.png" width="680" height="1511"
+          alt="The Find screen on a pair of smart glasses: a dial with a bar for the signal in each direction, shortest behind; a blue wedge and an arrow pointing up and to the right; and the words: Ahead, to your right. Give or take 30 degrees." loading="lazy">
+      </div>
+      <div class="explain-annotations">
+        <div class="annotation">
+          <span class="anno-num">1</span>
+          <div>
+            <strong>On the map: an arrow</strong>
+            <p>Mapped cameras, police reports, aircraft and drones get an arrow
+            that turns with your phone, and the distance.</p>
+          </div>
+        </div>
+        <div class="annotation">
+          <span class="anno-num">2</span>
+          <div>
+            <strong>Only heard: turn around once</strong>
+            <p>Body cams, glasses, Flippers: your body blocks the signal behind
+            you, so one slow turn gives a direction, and how sure it is. Then the
+            phone ticks faster as you get closer.</p>
+          </div>
+        </div>
+        <div class="annotation">
+          <span class="anno-num">3</span>
+          <div>
+            <strong>"It's moving with you"</strong>
+            <p>If the signal stays with you for 70 metres, it says so. Check what
+            you carry, and your car.</p>
+          </div>
+        </div>
+        <div class="annotation">
+          <span class="anno-num">4</span>
+          <div>
+            <strong>Trackers wait ten minutes</strong>
+            <p>A tag away from its owner is often on something they lost. It can
+            be followed only once it has stayed with you that long.</p>
+          </div>
+        </div>
+        <div class="annotation" style="grid-column: 1 / -1">
+          <span class="anno-num">5</span>
+          <div>
+            <strong>What to expect</strong>
+            <p>A direction, not a spot, and a wrong one now and then. In simulated
+            searches it led to a Bluetooth device 20 m away 93% of the time in the
+            open and 70% indoors, but to one on somebody walking about only one time
+            in four. The signal part has not been tried on a real phone yet.</p>
           </div>
         </div>
       </div>
@@ -347,7 +416,7 @@
       <div class="tier tier-green">
         <div class="tier-range">&lt; 40</div>
         <div class="tier-name">GREEN</div>
-        <p>Nothing credible. Idle shows a muted gray ring so "all clear" reads differently from "not scanning."</p>
+        <p>Every source you switched on has looked, and found nothing credible. If one can't look, the circle turns gray and says which.</p>
       </div>
       <div class="tier tier-yellow">
         <div class="tier-range">40 – 69</div>
@@ -384,7 +453,7 @@
       <figure class="shot">
         <img class="phone" src="img/overwatch-main.png" width="680" height="1511"
           alt="OVERWATCH main screen: a live map of Tysons Corner Center inside an orange threat ring, red dots for mapped license-plate readers, and the top detection, Flock Safety / Brookfield Property Partners @ 66m, scoring 81." loading="lazy">
-        <figcaption><strong>The threat ring</strong>A live map centered on you, wrapped in the current tier's color: orange here, for a mapped Flock camera 66&nbsp;m away. Green reads &ldquo;all clear&rdquo; at a glance.</figcaption>
+        <figcaption><strong>The threat ring</strong>A live map centered on you, wrapped in the current tier's color: orange here, for a mapped Flock camera 66&nbsp;m away. Green means every source looked and found nothing.</figcaption>
       </figure>
       <figure class="shot">
         <img class="phone" src="img/overwatch-sources.png" width="680" height="1511"
@@ -447,8 +516,8 @@
         <h3>Honest per-source health</h3>
         <p>
           When a scanner can't reach its feed, the drill-down says why (say,
-          <code>Overpass unreachable: HTTP 504</code>) — a silent empty result
-          and a real failure look different.
+          <code>Overpass unreachable: HTTP 504</code>), and the circle goes gray
+          instead of green. "Nothing found" is only said about what was looked at.
         </p>
       </article>
 
@@ -502,9 +571,10 @@
         <div class="tl-col tl-shipped">
           <div class="tl-tag">1 · download</div>
           <ul>
-            <li>Grab the latest debug-signed APK from
+            <li>Grab the latest APK from
               <a href="https://github.com/KaraZajac/OVERWATCH/releases/latest">Releases</a>
-              (currently <strong>v0.6.3</strong>).</li>
+              (currently <strong>v0.7.0</strong>).</li>
+            <li>Optional: <a href="https://github.com/KaraZajac/OVERWATCH#checking-a-download">check that it's ours</a>.</li>
           </ul>
         </div>
         <div class="tl-col tl-active">
@@ -576,7 +646,7 @@
       with, jams, or interferes with any device or network it detects.
     </p>
     <p class="footer-meta">
-      v0.6.3 · <a href="https://github.com/KaraZajac/OVERWATCH">github.com/KaraZajac/OVERWATCH</a> · <a href="https://github.com/KaraZajac/OVERWATCH/blob/main/LICENSE">BSD-3-Clause</a>
+      v0.7.0 · <a href="https://github.com/KaraZajac/OVERWATCH">github.com/KaraZajac/OVERWATCH</a> · <a href="https://github.com/KaraZajac/OVERWATCH/blob/main/LICENSE">BSD-3-Clause</a>
     </p>
     <div class="onion-line">
       <span class="onion-label">Also on Tor</span>

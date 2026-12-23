@@ -6,12 +6,13 @@ import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.soulstone.overwatch.data.location.LocationProvider
 import org.soulstone.overwatch.data.targets.LeAircraft
+import org.soulstone.overwatch.find.Finding
+import org.soulstone.overwatch.find.Motion
 import org.soulstone.overwatch.fusion.ConfidenceEngine
 import org.soulstone.overwatch.fusion.DetectionEvent
 import org.soulstone.overwatch.fusion.DetectionSource
@@ -51,6 +52,10 @@ class AircraftScanner(
         /** Aircraft move fast, but the feed is a courtesy — don't hammer it. */
         private const val POLL_INTERVAL_MS = 60_000L
 
+        /** While the Find screen follows one of them: at 100 knots a minute is 3 km.
+         *  Well inside what the feeds ask for, one request a second at most. */
+        private const val FOLLOW_INTERVAL_MS = 15_000L
+
         /** Ignore anything further out than this; the query itself is wider. */
         private const val MAX_RANGE_M = 15_000f
 
@@ -62,6 +67,8 @@ class AircraftScanner(
 
         /** Surveillance orbits are slow; airliners are not. */
         private const val SLOW_GROUND_SPEED_KT = 200.0
+
+        private const val KT_TO_MPS = 0.514444
 
         /** Keys of the events this scanner owns within the AIRCRAFT source. */
         private const val KEY_PREFIX = "air:"
@@ -77,7 +84,9 @@ class AircraftScanner(
             locationProvider.location.first { it != null }
             while (isActive) {
                 locationProvider.location.value?.let { pollOnce(it) }
-                delay(POLL_INTERVAL_MS)
+                Finding.pause(POLL_INTERVAL_MS, FOLLOW_INTERVAL_MS) {
+                    it.source == DetectionSource.AIRCRAFT && it.key.startsWith(KEY_PREFIX)
+                }
             }
         }
         Log.i(TAG, "AircraftScanner started (interval=${POLL_INTERVAL_MS}ms)")
@@ -105,7 +114,8 @@ class AircraftScanner(
     }
 
     private fun handle(fix: Location, contacts: List<AircraftClient.Contact>) {
-        loiter.record(contacts, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        loiter.record(contacts, now)
 
         val out = FloatArray(1)
         val events = ArrayList<DetectionEvent>()
@@ -146,7 +156,13 @@ class AircraftScanner(
                     rssi = null,
                     lat = c.lat,
                     lon = c.lon,
-                    distanceMeters = ground
+                    distanceMeters = ground,
+                    motion = Motion(
+                        // A speed with no course is no use for moving a position on.
+                        speedMps = if (c.trackDeg == null) 0.0 else (c.groundSpeedKt ?: 0.0) * KT_TO_MPS,
+                        trackDeg = c.trackDeg ?: 0.0,
+                        atMs = now - (c.positionAgeS * 1000).toLong()
+                    )
                 )
             )
         }

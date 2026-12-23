@@ -5,7 +5,8 @@ A native Android (Kotlin) **surveillance-detection** app. Open it, hit
 how confident the engine is that there's a Flock Safety ALPR, an Axon body
 camera, or active police presence near you — and, since v0.6.0, a police drone
 overhead, attack gear such as a Flipper Zero, or an item tracker that has left
-its owner. With the screen locked, the
+its owner. Tap a detection and the app leads you to it: by an arrow where its
+position is known, by its signal where it is only heard. With the screen locked, the
 foreground notification updates with the current tier and the phone vibrates
 when the tier rises or something new reaches ORANGE — you don't have to be
 looking at the screen. With the
@@ -23,7 +24,7 @@ ID, Raven, the Penguin pack's maker ID and the online sources carry on.
 > [SOURCES.md §5.4](SOURCES.md)). The Axon advertise/fuzz code from one of
 > the reference projects is intentionally excluded.
 
-Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Latest release: [v0.6.3](https://github.com/KaraZajac/OVERWATCH/releases) (debug-signed APK, sideload; [what that means](#checking-a-download)).
+Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Latest release: [v0.7.0](https://github.com/KaraZajac/OVERWATCH/releases) (APK, sideload; [how to check it is ours](#checking-a-download)).
 
 ---
 
@@ -37,7 +38,7 @@ Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Lates
   <img src="docs/img/overwatch-settings.png" width="240" alt="Settings" />
 </p>
 
-<p align="center"><sub>Live threat-map circle · source drill-down · settings — taken on v0.5.20 on an Android 16 emulator, so they don't show v0.6.0's Hacker and Tracker rows and toggles, v0.6.1's ignore bell and Ignored list, or v0.6.4's wording under the circle.</sub></p>
+<p align="center"><sub>Live threat-map circle · source drill-down · settings — taken on v0.5.20 on an Android 16 emulator, so they don't show v0.6.0's Hacker and Tracker rows and toggles, v0.6.1's ignore bell and Ignored list, or v0.7.0's wording under the circle. The Find screen is [further down](#finding-one).</sub></p>
 
 ---
 
@@ -49,7 +50,7 @@ Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Lates
 | **WiFi** | Flock's hotspot SSID, `Flock-` plus the BSSID's last six hex digits (all 803 in flock-you's WiGLE data; the old four-hex pattern matched none), Flock's "Flock Camera" hotspot and other Flock tokens; the same 37 vendor blocks and Axon's; the radio-module prefixes seen on Flock hardware (flock-you's list, less Samsung's and Espressif's) as supporting evidence only. Flock turned its hotspot off around December 2025, so this mostly finds older cameras. | `WifiManager.getScanResults()` polled every 35 s (just under the Android 9+ 4-scans/2-min throttle) |
 | **DEFLOCK** | Mapped ALPRs, speed cameras and other surveillance cameras within 1.2 km, each scored on its own curve by how close it actually is | POST to Overpass API (`overpass.deflock.org` → fallback `overpass-api.de`) for every `man_made=surveillance` node plus `highway=speed_camera`, in a box ±0.05° around the centre of your 0.05° grid cell (never around your position), so Overpass learns only which ~5.5 km cell you are in; cached per cell for the current scan only, and deleted when scanning stops. Fetches the next cell as soon as your 1.2 km circle would reach past the loaded box, so every position is checked against a box that covers it (below about 64° latitude), and retries a failed fetch after 60 s. Treats `{"remark": "...timed out..."}` 200-responses as failure so timeouts don't poison the cache. |
 | **WAZE** | User-reported `POLICE` alerts still active in the feed within 2 km, up to ~45 min old, scored by distance and age | **Two selectable backends.** *OpenWeb Ninja* (default): `api.openwebninja.com/waze/alerts-and-jams` called with **your own API key** (`X-API-Key`, entered in Settings, stored encrypted on-device), polled every ~4 min with `alert_types=POLICE&max_jams=0` (~1.5 KB/poll). Metered, lags live Waze by ~20 min, and Waze never sees you — the request is made by OpenWeb Ninja's servers, which are told the centre of your 1 km grid square, under your key. *Direct* (opt-in, off by default): speaks the Waze app's own protocol over an anonymous account OVERWATCH registers, polled every 60 s. Free, keyless and live, but it reports which 1 km grid square you are in to a Google service on every poll. Waze never gets the exact fix. Both re-filter to POLICE client-side so an upstream change can't let other types through. Alerts carry crowd-trust signals that nudge the score up. |
-| **AIRCRAFT** | Police / surveillance aircraft overhead — identified from a bundled registry of 1,971 law-enforcement airframes, all but 36 of them American, plus loiter detection for unlisted ones — and **drones**, by their FAA Remote ID broadcast: the serial names the maker and often the model (BRINC, Skydio X10 / R10, DJI dock drones score highest), and the drone's own position puts it on the map | Aircraft: `opendata.adsb.fi` → fallback `api.adsb.lol`, polled every 60 s and told the centre of your 1 km grid square, not your position. **No API key.** Community ADS-B networks are used specifically because the commercial trackers filter law-enforcement flights at government request. Matched on the ICAO 24-bit address; scored by ground distance, altitude and orbit behaviour. Drones: heard directly over Bluetooth (service data `0xFFFA`) and Wi-Fi beacons (vendor element `FA:0B:BC`, Android 11+); nothing is sent. |
+| **AIRCRAFT** | Police / surveillance aircraft overhead — identified from a bundled registry of 1,971 law-enforcement airframes, all but 36 of them American, plus loiter detection for unlisted ones — and **drones**, by their FAA Remote ID broadcast: the serial names the maker and often the model (BRINC, Skydio X10 / R10, DJI dock drones score highest), and the drone's own position puts it on the map | Aircraft: `opendata.adsb.fi` → fallback `api.adsb.lol`, polled every 60 s (every 15 s while you follow one) and told the centre of your 1 km grid square, not your position. **No API key.** Community ADS-B networks are used specifically because the commercial trackers filter law-enforcement flights at government request. Matched on the ICAO 24-bit address; scored by ground distance, altitude and orbit behaviour. Drones: heard directly over Bluetooth (service data `0xFFFA`) and Wi-Fi beacons (vendor element `FA:0B:BC`, Android 11+); nothing is sent. |
 | **COMMERCIAL** | Nearby consumer smart-home / voice gear (Nest, Ring, Blink, Echo, Sonos, hidden cams) and camera-bearing smart glasses (Meta Ray-Ban / Oakley — by their own service UUID `0xFD5F` — Snap Spectacles, Vuzix, and HeyCyan-SDK frames such as the Nilox Smart AI Glasses) as a secondary situational signal | Rides the BLE + WiFi scans — OUI / device-name / service-UUID / SSID matches plus Bluetooth SIG company IDs from `MicTargets`. Score-capped at ORANGE so a cluster of doorbells (or a passing pair of Ray-Bans) never reads as ALPR-grade certainty. |
 | **HACKER** | Gear that transmits *at* radios: Flipper Zero (its own Bluetooth service, `0x3080`–`0x3083`, and its remote / BadUSB mode), nyanBOX, Bluetooth pop-up spam floods (fake AirPods / Apple TV / Fast Pair / Samsung / Windows prompts) and the iOS crash advert, Wi-Fi beacon spam, the default hotspots of the WiFi Pineapple, ESP deauther, Bruce, GhostESP, O.MG and other tools, rogue-AP frameworks' default BSSIDs, ESP32 Marauder's fake "Flock" network, and AxonCadabra's spoofed Axon trigger. Optional card-skimmer check (HC-05-type modules). | Rides the BLE + WiFi scans; identifiers come from each tool's own source. The skimmer check is a Bluetooth Classic discovery every 3 minutes, **off by default** (Settings → Look for card skimmers) because a module that answers gets a name request. Capped at ORANGE. |
 | **TRACKER** | AirTags, Find My accessories, Google Find Hub tags, Samsung SmartTags, Chipolo and DULT tags that say they are **away from their owner**; Tile and Pebblebee tags, which never say, once they have stayed near you 10 minutes | Rides the BLE scan, following AirGuard's rules (seemoo-lab) and the IETF DULT draft. A tag beside its owner's phone never counts. Capped at ORANGE. |
@@ -125,7 +126,7 @@ a DeFlock map match in the same area read the same tier as the stronger of the
 two alone. Several methods matching the same Bluetooth or Wi-Fi device do earn a
 bonus, within that one observation.
 
-**Green has to be earned (v0.6.4).** It means that every source you have switched
+**Green has to be earned (v0.7.0).** It means that every source you have switched
 on has looked and found nothing worth an alert. While one has yet to answer, or
 cannot look (no network, Location off, no position), the circle is gray and the
 line under it says which. Through v0.6.3 an empty list was always a green circle
@@ -160,7 +161,7 @@ is self-explanatory. The same map renders in a smaller floating overlay bubble
   found and a source not working it reads `LIMITED`, not `GREEN`, and names the
   source. It sits on a low-importance channel, so it updates silently and never
   pops up as a heads-up: the vibration is the alert.
-- **Vibration**: when the tier rises, and since v0.6.4 whenever a detection reaches
+- **Vibration**: when the tier rises, and since v0.7.0 whenever a detection reaches
   ORANGE or RED by itself, also if something else has the tier there already.
   Before that, a stranger's smart glasses holding the tier at ORANGE silenced an
   Axon body camera at ORANGE for as long as they did. Short pulse for YELLOW,
@@ -188,10 +189,53 @@ is self-explanatory. The same map renders in a smaller floating overlay bubble
 
 ---
 
+## Finding one
+
+Since v0.7.0, tapping a row in the drill-down opens a screen that leads to that one
+detection.
+
+<p align="center">
+  <img src="docs/img/overwatch-find.png" width="240" alt="The Find screen: a dial with the signal's strength in each direction as bars, a wedge and an arrow pointing up and to the right, and the words: Ahead, to your right. Give or take 30°." />
+</p>
+
+<p align="center"><sub>One turn made, and a direction. Android 16 emulator, with a simulated pair of smart glasses.</sub></p>
+
+- **Its position is known** (mapped cameras, police reports, police aircraft, drones
+  that broadcast theirs): an arrow that turns with your phone, and the distance. An
+  aircraft's position is asked for every 15 seconds while you follow it.
+- **It is only heard** (body cameras, glasses, trackers, Flippers, anything else over
+  Bluetooth): hold the phone close to your chest and **turn around once, slowly**. Your
+  body blocks the signal, so it is weakest with your back to it, and the screen works
+  out the direction and says how sure it is: "Ahead, to your right. Give or take 30°."
+  Then walk that way; it says whether you are getting closer, and when to turn again.
+  The phone ticks faster as the signal grows, so you don't have to look at it.
+- **Over Wi-Fi** Android gives a reading only every 35 seconds or so, too few for a
+  direction, so you get the strength alone. With **Wi-Fi scan throttling** turned off in
+  Android's Developer options it is every 5 seconds.
+
+What to expect of the signal part: a direction, not a spot, and one that is wrong now
+and then. In a simulation set to the measurements of two published field tests, it led
+to a Bluetooth device from 10, 20 and 30 m away in the open in 100, 93 and 88% of
+searches, in one and a half to three minutes; indoors in 86, 70 and 61%. A device on
+somebody who is walking about was reached only one time in four. **It has not been
+tried on a real phone with a real device yet.** Reflections mislead it, indoors most of
+all; it helps to walk ten steps and turn again.
+
+If the signal comes along for 70 metres, the screen says **"It's moving with you"**:
+check what you carry and your car. A **tracker** can be followed only once it has stayed
+with you for ten minutes. Until then it may be on somebody's lost bag, and a screen that
+leads to those would help the wrong people.
+
+It needs no new permission, and nothing it learns is saved or sent. How it works, and
+what it was measured against: [SOURCES.md §4.5](SOURCES.md).
+
+---
+
 ## Architecture
 
 ```
 ui/MainScreen.kt                   map circle + threat ring + START/STOP + drill-down sheet
+ui/FindScreen.kt                   leads to one detection: arrow, direction from the signal, meter
 ui/OverlayBubble.kt                floating "chat-bubble" version of the map circle
 ui/MarkerIcons.kt                  map marker drawables — source dots + ⌖ user crosshair
 ui/SettingsScreen.kt               source toggles, Waze backend + key/account, privacy, alerts, overlay, theme
@@ -226,8 +270,16 @@ fusion/ScanCoverage.kt             which sources can look right now, so green an
 fusion/StatusWords.kt              the line under the circle and the notification's words
 fusion/SourceHealth.kt             what each source can do now: looking, waiting, failed, not set up
 fusion/ThreatLevel.kt              4-tier enum + DetectionSource enum
+find/SourceFinder.kt               works out which way a transmitter lies from its signal
+find/SignalHunt.kt                 follows one signal and decides what can be said about it
+find/FindSession.kt                sensors, readings and position while the Find screen is open
+find/Finding.kt                    what is being followed; hands its readings over from the scanners
+find/FindRules.kt                  which detections can be followed, and when a tracker may be
+find/FindWords.kt                  what the Find screen says
+find/Facing.kt, StepCounter.kt,    which way the person faces, their steps, where they have got to,
+  WalkTrack.kt, Motion.kt          and how an aircraft moves between two reports
 data/location/LocationProvider.kt  FusedLocationProviderClient wrapper
-data/location/FixPace.kt           a position every 15 s, or every second when moving near something mapped
+data/location/FixPace.kt           a position every 15 s; every second when driving near something mapped, or finding
 data/location/PositionCloak.java   the 1 km grid square that is all ADS-B, OpenWeb Ninja and Waze learn of you
 data/cache/LocationTraces.kt       deletes the camera cache (and, if asked, map tiles) at stop and start
 data/settings/Settings.kt          SharedPreferences-backed StateFlow settings
@@ -362,8 +414,8 @@ Practical notes:
 
 ## Build & install
 
-Tested on Android 16 (API 36) with a punch-hole cutout as well as Android 14; v0.6.4
-was also started on Android 8, 9 and 12.
+Tested on Android 16 (API 36) with a punch-hole cutout as well as Android 14, and
+started on Android 8, 9 and 12.
 
 Requires:
 - **JDK 17+** (built and verified on 17; Gradle 9.x runs on 17 or 21)
@@ -400,24 +452,25 @@ first. (The other way round works.)
 
 ### Checking a download
 
-From v0.6.4 on, which is not out yet, releases are signed with a key that is not in
-this repository. `apksigner verify --print-certs OVERWATCH-v0.6.4.apk`, or an app such as
-AppVerifier, should show this SHA-256 for the certificate:
+Since v0.7.0 releases are signed with a key that is not in this repository.
+`apksigner verify --print-certs OVERWATCH-v0.7.0.apk`, or an app such as
+AppVerifier, should show this SHA-256 for the certificate (`apksigner` writes it in
+lower case, without the colons):
 
 ```
 48:DB:8C:9B:75:2B:FB:69:D5:3C:26:91:49:5B:F6:DB:0D:A1:DC:57:97:D0:1D:CD:B9:FB:86:B0:57:D3:B0:EB
 ```
 
-> **Through v0.6.3 the signature proves nothing.** Releases were signed with
+> **Through v0.6.3 the signature proved nothing.** Releases were signed with
 > `debug.keystore`, which anyone can download from here, so anyone could make an
 > "update" that Android would install over the real app, with its data and its
 > permissions. They were debug builds as well: with USB debugging allowed, a
-> computer could read the app's private files. No fake has been reported. v0.6.4
-> will install over v0.6.3 without an uninstall and keep your settings, and from then on
+> computer could read the app's private files. No fake has been reported. v0.7.0
+> installs over v0.6.3 without an uninstall and keeps your settings, and from then on
 > Android 9 and later refuse anything signed with the old key. Android 8 has
-> no way to change keys and stays as it was. Until v0.6.4 is out, and on Android 8
-> after that too, install updates from the Releases page only. If your copy came from
-> anywhere else, uninstall it and start from there.
+> no way to change keys and stays as it was, so on Android 8 install updates from the
+> Releases page only. If your copy came from anywhere else, uninstall it and start
+> from there.
 
 ### Making a release
 
@@ -451,7 +504,7 @@ API key or token.
 | `INTERNET`, `ACCESS_NETWORK_STATE` | DeFlock Overpass, the Waze feed (OpenWeb Ninja or Waze direct), ADS-B aircraft feeds, OpenStreetMap map tiles |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `FOREGROUND_SERVICE_LOCATION` | Keep scanning with the screen off (note: a foreground service does *not* exempt BLE from the unfiltered-scan screen-off rule — see [SOURCES.md §5.1](SOURCES.md)) |
 | `POST_NOTIFICATIONS` (API 33+) | Foreground-service notification |
-| `VIBRATE` | Haptic alert when the tier rises or something new reaches ORANGE |
+| `VIBRATE` | Haptic alert when the tier rises or something new reaches ORANGE, and the Find screen's ticks |
 | `SYSTEM_ALERT_WINDOW` | Optional floating threat-circle overlay (special-access; granted via system settings) |
 
 Requested at runtime when you press START for the first time. If you
@@ -540,7 +593,7 @@ These live under `REFERENCES/` (gitignored):
 ## Status
 
 Phases 1–5 (skeleton, BLE, WiFi, DeFlock, polish) complete and
-field-tested. Current release **v0.6.3**. Notable changes:
+field-tested. Current release **v0.7.0**. Notable changes:
 
 - v0.1.2 — Android 14+ foreground service type fix; NaN-coordinate filter on map data.
 - v0.1.3 — DeFlock CDN replaced by direct Overpass calls (Cloudflare-blocked).
@@ -576,7 +629,7 @@ field-tested. Current release **v0.6.3**. Notable changes:
 - v0.6.1 — **An ignore list, and a bug hunt.** Every detection row has a crossed-out bell: tap it and that device, camera or aircraft stops raising the alert level, vibrating and showing in the lists until you remove it under **Settings → Ignored**. Devices are matched by address; because trackers and many wearables change theirs, the dialog also offers every device of a kind for smart-home gear, glasses and trackers, such as every "Smart glasses", which hides other people's too. It has not been tried against a real pair of Meta glasses. The list is stored encrypted on the phone. Waze reports, and attacks with no single transmitter behind them, cannot be ignored. **A crash:** with Bluetooth switched off, the next screen change or STOP crashed the app. The Bluetooth scan now follows the Bluetooth switch: its row says "Bluetooth is off" and the scan starts again by itself. **Scans that went quiet without saying so:** Android silently refuses a Bluetooth scan after too many starts in 30 s, and every screen on/off was a start. Now every start is budgeted, and the screen coming on is followed only once it has stayed on for 2 s (going off is still followed at once, because the full scan hears nothing from that moment). Android also sets aside a scan that has run too long: after 10 minutes (30 before Android 14) a scan with no filter hears only while some other app is scanning, and from Android 14 a filtered one is turned down to low power, which is the scan a phone in a pocket depends on. The app is not told. The scan is now started over every 8 minutes, and whenever the full scan has heard nothing at all for 2 minutes. Both limits were read in Android's source; neither was provoked on a phone. The Wi-Fi row now says when Wi-Fi or Location is off or Android is refusing scans, where it used to read OK and hear nothing. **False alerts:** the bonus for passing a fixed device (rise-peak-fall) fired on ordinary signal jitter and lifted weak matches into view; it now needs a real rise and fall over up to a minute, and Wi-Fi, scanned every 35 s, no longer gets it. Its numbers come from simulation, not field measurement. `Nest`, `Echo`, `Amazon` and `Ring` inside longer words ("AmazonBasics Mouse") no longer match. A device's highest score is held for 10 s so the circle does not flicker between tiers, and one detection vibrates once per tier per minute. **Missed alerts:** the 10-minute tracker rule now counts across screen-off time; it used to start again whenever the phone spent two minutes in a pocket. **Online sources:** an error page served with HTTP 200 is no longer read as "nothing here" by the camera map (which cached it), the Waze feed or the aircraft feed; an aircraft that has left goes at the next poll, where it used to hold its last distance and the alert level for five minutes; a Waze poll that fails for a passing reason is retried after 30 s, twice at most; a scan no longer starts from a cached location more than 2 minutes old; the direct Waze backend counts and saves a new account the moment it is registered, and a "slow down" reply no longer costs the account. **Drones** are one row each and show height above take-off, where they showed altitude above the ellipsoid labelled as height. Choosing "Approximate" location now gets a message that says what is wrong, and START offers Android's change-to-precise dialog where the app used to send you to its settings page. Every change, with what was and was not tested, is in [SOURCES.md](SOURCES.md).
 - v0.6.2 — **Alexa earbuds are not an Echo.** COMMERCIAL read Amazon's Bluetooth service `0xFE03` as an Amazon Echo / Ring, a yellow alert on its own, and a real pair of Sony WF-1000XM3 earbuds showed up that way. `0xFE03` is what devices that talk *to* Alexa advertise: Alexa-enabled earbuds and headphones, Alexa Gadgets, and Amazon Sidewalk lights, sensors and locks. Echo and Ring devices never send it, so it is no longer matched; a device with an Echo name still matches by name. Its screen-off filter slot goes to Snap Spectacles.
 - v0.6.3 — **A production sweep.** Four read-throughs of the whole app found no crash, and these: an ignored drone still alerted each time it was first heard (its position arrives before its serial; a drone now waits up to 4 s for its ID), and a drone that sent a registration before its serial was two rows. The alert vibration is marked as an alarm, so Battery Saver should no longer drop it. DEFLOCK, WAZE and AIRCRAFT say so when Location is off or there is no fix, stop measuring from a fix more than 5 minutes old, and get a position again when Location is switched back on mid-scan. Switching COMMERCIAL, HACKER, TRACKER or drones off clears what they had found. START says why when nothing could start. A permission dialog that was dismissed is no longer read as "permanently denied". The spam-flood rule no longer fires on everything in range after a silent spell. Detections are timed on a clock that cannot jump. The Waze (direct) backend keeps the nearest reports when the first query after a login fails. The OpenWeb Ninja request no longer names the phone's model, and a key pasted with a line break in it no longer crashes the app. The ignore list survives a failed read of its storage, and nothing is copied in a phone-to-phone transfer. The floating bubble stays on the screen when dragged or rotated. The Bluetooth scan follows the display going dark on a call (not tested on a phone).
-- v0.6.4 (not yet released) — **A private signing key, and a green that means something.** Releases are signed with a key that is not in this repository, and are no longer debug builds; the update installs over v0.6.3 and keeps your settings ([why it matters](#checking-a-download)). The circle is green only when every source that is switched on has looked: with no network, no position or an answer still to come it is gray and says what is missing, where it used to say "All clear". The line under it names the nearest thing beyond your range and how far it is. A source that is switched off or not set up says so in its row instead of "no detections". A new detection at ORANGE or RED vibrates even if something else holds the tier there already; a stranger's smart glasses used to silence a body camera. While you are moving faster than about 13 mph with a mapped camera or police report in reach, your position is read every second instead of every 15: in simulation 24% of drives past a camera at 45 mph, and 47% at 65, used to end without the circle ever reaching ORANGE. A helicopter that flies in and circles is recognised after about 5 minutes instead of 14, and slow aircraft flying straight past are no longer taken for circling ones.
+- v0.7.0 — **Find it, a private signing key, and a green that means something.** **Signing:** releases are signed with a key that is not in this repository, and are no longer debug builds; the update installs over v0.6.3 and keeps your settings ([why it matters](#checking-a-download)). **Find it:** tap a detection and the app leads you to it: an arrow and a distance where its position is known (mapped cameras, police reports, aircraft, drones), and where it is only heard over Bluetooth, a direction worked out from one slow turn on the spot, with how sure it is, closer or farther as you walk, and ticks that speed up. It notices when something is moving with you. Trackers can be followed only after ten minutes with you, so that it does not lead anyone to a lost bag. No new permission, nothing saved or sent. The signal part has been tested in simulation and on the emulator, not yet on a real phone. See [Finding one](#finding-one). **Green:** the circle is green only when every source that is switched on has looked: with no network, no position or an answer still to come it is gray and says what is missing, where it used to say "All clear". The line under it names the nearest thing beyond your range and how far it is. A source that is switched off or not set up says so in its row instead of "no detections". **Alerts:** a new detection at ORANGE or RED vibrates even if something else holds the tier there already; a stranger's smart glasses used to silence a body camera. While you are moving faster than about 13 mph with a mapped camera or police report in reach, your position is read every second instead of every 15: in simulation 24% of drives past a camera at 45 mph, and 47% at 65, used to end without the circle ever reaching ORANGE. A helicopter that flies in and circles is recognised after about 5 minutes instead of 14, and slow aircraft flying straight past are no longer taken for circling ones. (There was no v0.6.4 release: its changes are in this one.)
 
 ## Community
 

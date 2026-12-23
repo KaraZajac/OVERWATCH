@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Wraps [FusedLocationProviderClient] and exposes the latest fix as a [StateFlow].
  *
  * Update cadence: 15 s desired, 5 s minimum, or every second while driving near
- * something mapped ([FixPace]); always at PRIORITY_HIGH_ACCURACY (the note on
+ * something mapped or with the Find screen open ([FixPace]); always at PRIORITY_HIGH_ACCURACY (the note on
  * [requestFor] says why not BALANCED).
  */
 class LocationProvider(private val context: Context) {
@@ -149,6 +149,12 @@ class LocationProvider(private val context: Context) {
      *  has gone out of it. */
     fun setSomethingNear(near: Boolean) {
         pace.somethingNear = near
+        keepPace()
+    }
+
+    /** The Find screen has been opened or closed. */
+    fun setFollowing(following: Boolean) {
+        pace.following = following
         keepPace()
     }
 

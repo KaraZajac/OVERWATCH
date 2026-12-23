@@ -15,8 +15,8 @@ android {
         applicationId = "org.soulstone.overwatch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.6.4"
+        versionCode = 42
+        versionName = "0.7.0"
     }
 
     // For debug builds only: a fixed key, so that one made here installs over one
