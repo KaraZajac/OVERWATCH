@@ -64,12 +64,13 @@ object Finding {
 
     /** The scanners call this for everything they hear, so it has to cost nothing
      *  while no one is looking. [atMs] is when it was heard, elapsed real time, or
-     *  null for just now. */
-    fun heard(key: String, rssi: Int, wifi: Boolean, atMs: Long? = null) {
-        val want = listeningFor ?: return
+     *  null for just now. True when it was the one being followed. */
+    fun heard(key: String, rssi: Int, wifi: Boolean, atMs: Long? = null): Boolean {
+        val want = listeningFor ?: return false
         // 127 is Bluetooth's "not measured".
-        if (rssi >= 0 || !want.equals(key, ignoreCase = true)) return
+        if (rssi >= 0 || !want.equals(key, ignoreCase = true)) return false
         overWifi = wifi
         _readings.tryEmit(Reading(rssi, wifi, atMs ?: SystemClock.elapsedRealtime()))
+        return true
     }
 }

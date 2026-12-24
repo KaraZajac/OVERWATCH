@@ -76,6 +76,12 @@ class SourceFinder(private val model: Model = Model()) {
          *  [silentLevel]. */
         val silentDb: Double = -91.0,
         val silentSpreadDb: Double = 5.0,
+        /** A phone also goes deaf for reasons of its own: a Wi-Fi scan, a crowded band.
+         *  A silence between strong packets is that and not the body, which takes no
+         *  more than it takes. So it counts for less, by this many dB of doubt for each
+         *  dB the packets either side of it were above [gapFromDb]. */
+        val gapDoubt: Double = 2.5,
+        val gapFromDb: Double = -84.0,
         /** How well a person points: the phone is not square to the chest, nor the
          *  chest square to the walk. No answer is given as better than this. */
         val pointingDeg: Double = 18.0,
@@ -102,9 +108,11 @@ class SourceFinder(private val model: Model = Model()) {
     /** Readings taken at about the same place, facing about the same way. */
     private class Pool(
         var n: Int, var level: Double, var x: Double, var y: Double, var sin: Double, var cos: Double,
-        val faced: Boolean, val heard: Boolean, var atMs: Long, var walked: Double
+        val faced: Boolean, val heard: Boolean, var atMs: Long, var walked: Double,
+        /** For a silent one: which silence it was last part of, and the doubt about it. */
+        var gap: Int, var doubt: Double
     ) {
-        fun copy() = Pool(n, level, x, y, sin, cos, faced, heard, atMs, walked)
+        fun copy() = Pool(n, level, x, y, sin, cos, faced, heard, atMs, walked, gap, doubt)
     }
 
     private data class Key(val cx: Int, val cy: Int, val sector: Int, val heard: Boolean)
@@ -113,6 +121,7 @@ class SourceFinder(private val model: Model = Model()) {
     private val gaps = ArrayDeque<Long>()
     private var lastHeardMs: Long? = null
     private var level = 0.0
+    private var silences = 0
     /** The weakest it has been heard. Phones differ in what they can hear, and
      *  silence has to mean less than that. */
     private var weakest = 0
@@ -154,14 +163,14 @@ class SourceFinder(private val model: Model = Model()) {
     fun hear(rssi: Int, atMs: Long) {
         if (poses == 0) return
         lastHeardMs?.let { last ->
-            silence(pools, last, atMs, ended = true)
+            silence(pools, last, atMs, after = rssi)
             gaps.addLast(atMs - last)
             if (gaps.size > GAPS) gaps.removeFirst()
         }
         level = if (lastHeardMs == null) rssi.toDouble() else level + 0.35 * (rssi - level)
         lastHeardMs = atMs
         weakest = min(weakest, rssi)
-        add(pools, rssi.toDouble(), atMs, indexAt(atMs), heard = true)
+        add(pools, rssi.toDouble(), atMs, indexAt(atMs))
     }
 
     fun clear() {
@@ -184,13 +193,13 @@ class SourceFinder(private val model: Model = Model()) {
 
     /** How strongly it was heard in each [sectors]th of a turn, from about here:
      *  dBm, the silent level where it was due and not heard, NaN where nobody has
-     *  faced yet. What the screen draws around the person. */
+     *  faced yet or the phone was deaf. What the screen draws around the person. */
     fun around(sectors: Int): FloatArray {
         val sum = DoubleArray(sectors); val n = DoubleArray(sectors)
         if (poses > 0) {
             val i = (poses - 1) % POSES
             for (p in pools.values) {
-                if (!p.faced || hypot(p.x - poseX[i], p.y - poseY[i]) > AROUND_M) continue
+                if (!p.faced || p.doubt > DEAF_DB || hypot(p.x - poseX[i], p.y - poseY[i]) > AROUND_M) continue
                 val s = (mod360(Math.toDegrees(kotlin.math.atan2(p.sin, p.cos))) / 360.0 * sectors).toInt() % sectors
                 sum[s] += p.level * p.n; n[s] += p.n.toDouble()
             }
@@ -198,19 +207,23 @@ class SourceFinder(private val model: Model = Model()) {
         return FloatArray(sectors) { if (n[it] == 0.0) Float.NaN else (sum[it] / n[it]).toFloat() }
     }
 
-    /** Enter the packets that were due between two times and did not come. With
-     *  [ended] a reading closed the gap; otherwise it is still open. */
-    private fun silence(into: HashMap<Key, Pool>, fromMs: Long, toMs: Long, ended: Boolean) {
+    /** Enter the packets that were due between two times and did not come. [after] is
+     *  the reading that ended it, or null while it lasts. */
+    private fun silence(into: HashMap<Key, Pool>, fromMs: Long, toMs: Long, after: Int?) {
         val every = intervalMs()?.coerceAtLeast(MIN_INTERVAL_MS) ?: return
+        val ended = after != null
         val ratio = (toMs - fromMs).toDouble() / every
         val missed = if (ended) ratio.roundToInt() - 1 else (ratio - 0.4).toInt()
         // One packet in ten is lost at any strength. A single miss from something
         // heard well says nothing.
         if (missed < 1 || (missed == 1 && level > SURE_DB)) return
         val step = if (ended) (toMs - fromMs).toDouble() / (missed + 1) else every.toDouble()
+        val beside = if (after == null) level else (level + after) / 2
+        val doubt = model.gapDoubt * max(0.0, beside - model.gapFromDb)
+        silences++
         for (k in max(1, missed - MAX_MISSED + 1)..missed) {
             val at = fromMs + (k * step).toLong()
-            add(into, silentLevel(missed), at, indexAt(at), heard = false)
+            add(into, silentLevel(missed), at, indexAt(at), silences, doubt)
         }
     }
 
@@ -220,7 +233,8 @@ class SourceFinder(private val model: Model = Model()) {
     private fun silentLevel(inARow: Int): Double =
         min(model.silentDb, weakest + 1.0) - min(6.5, 2.5 * ln(inARow.toDouble()) / ln(2.0))
 
-    private fun add(into: HashMap<Key, Pool>, value: Double, atMs: Long, pose: Int, heard: Boolean) {
+    private fun add(into: HashMap<Key, Pool>, value: Double, atMs: Long, pose: Int, gap: Int = 0, doubt: Double = 0.0) {
+        val heard = gap == 0
         val x = poseX[pose]; val y = poseY[pose]; val f = poseF[pose]
         val faced = !f.isNaN()
         val rad = if (faced) Math.toRadians(f) else 0.0
@@ -230,7 +244,7 @@ class SourceFinder(private val model: Model = Model()) {
         val key = Key(floor(x / CELL_M).toInt(), floor(y / CELL_M).toInt(), sector, heard)
         val p = into[key]
         if (p == null) {
-            into[key] = Pool(1, value, x, y, s, c, faced, heard, atMs, poseWalk[pose])
+            into[key] = Pool(1, value, x, y, s, c, faced, heard, atMs, poseWalk[pose], gap, doubt)
         } else {
             // Kept to the last twenty or so, so a pool follows a change.
             p.n = min(p.n + 1, 20)
@@ -238,6 +252,7 @@ class SourceFinder(private val model: Model = Model()) {
             p.x += (x - p.x) / p.n; p.y += (y - p.y) / p.n
             p.sin += (s - p.sin) / p.n; p.cos += (c - p.cos) / p.n
             p.atMs = atMs; p.walked = poseWalk[pose]
+            p.gap = gap; p.doubt += (doubt - p.doubt) / p.n
         }
         if (into.size > model.maxPools) {
             into.entries.minByOrNull { it.value.atMs }?.let { into.remove(it.key) }
@@ -260,7 +275,7 @@ class SourceFinder(private val model: Model = Model()) {
         if (poses == 0) return null
         val all = HashMap<Key, Pool>(pools.size * 2)
         for ((k, p) in pools) all[k] = p.copy()
-        lastHeardMs?.let { silence(all, it, atMs, ended = false) }
+        lastHeardMs?.let { silence(all, it, atMs, after = null) }
         if (all.size < MIN_POOLS || all.keys.none { it.heard }) return null
         val here = (poses - 1) % POSES
         // Where the person was LOOK_BACK_M of walking ago, if that was lately.
@@ -276,7 +291,7 @@ class SourceFinder(private val model: Model = Model()) {
                 doubleArrayOf(
                     p.n.toDouble(), p.level, p.x, p.y, p.sin, p.cos,
                     if (p.faced) 1.0 else 0.0, if (p.heard) 1.0 else 0.0, (atMs - p.atMs) / 1000.0,
-                    poseWalk[here] - p.walked
+                    poseWalk[here] - p.walked, p.gap.toDouble(), p.doubt
                 )
             },
             poseX[here], poseY[here],
@@ -303,6 +318,8 @@ class SourceFinder(private val model: Model = Model()) {
         private const val CELL_M = 2.0
         private const val SECTOR_DEG = 15.0
         private const val AROUND_M = 5.0
+        /** A silence this doubtful is not drawn: see [Model.gapDoubt]. */
+        private const val DEAF_DB = 10.0
         private const val LOOK_BACK_M = 8.0
         private const val LOOK_BACK_MS = 45_000L
 
@@ -350,6 +367,8 @@ class SourceFinder(private val model: Model = Model()) {
                     exp(-d / m.placeM) +
                         exp(-0.5 * (d / m.turnM).pow(2) - 0.5 * (turn / turnRad).pow(2))
                     )
+                // One deaf moment is one mistake, whichever ways were faced during it.
+                if (ev.pools[i][10] > 0 && ev.pools[i][10] == ev.pools[j][10]) k[i][j] += ev.pools[i][11] * ev.pools[j][11]
             }
             for (i in 0 until n) {
                 val p = ev.pools[i]

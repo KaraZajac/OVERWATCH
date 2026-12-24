@@ -24,7 +24,7 @@ ID, Raven, the Penguin pack's maker ID and the online sources carry on.
 > [SOURCES.md §5.4](SOURCES.md)). The Axon advertise/fuzz code from one of
 > the reference projects is intentionally excluded.
 
-Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Latest release: [v0.7.0](https://github.com/KaraZajac/OVERWATCH/releases) (APK, sideload; [how to check it is ours](#checking-a-download)).
+Website: **[overwatch.karazajac.io](https://overwatch.karazajac.io)**  ·  Latest release: [v0.7.1](https://github.com/KaraZajac/OVERWATCH/releases) (APK, sideload; [how to check it is ours](#checking-a-download)).
 
 ---
 
@@ -215,11 +215,11 @@ detection.
 
 What to expect of the signal part: a direction, not a spot, and one that is wrong now
 and then. In a simulation set to the measurements of two published field tests, it led
-to a Bluetooth device from 10, 20 and 30 m away in the open in 100, 93 and 88% of
-searches, in one and a half to three minutes; indoors in 86, 70 and 61%. A device on
-somebody who is walking about was reached only one time in four. **It has not been
-tried on a real phone with a real device yet.** Reflections mislead it, indoors most of
-all; it helps to walk ten steps and turn again.
+to a Bluetooth device from 10, 20 and 30 m away in the open in 98, 96 and 94% of
+searches, in one to three minutes; indoors in 90, 66 and 50%. A device on
+somebody who is walking about was reached only one time in four. **In a first test on a
+real phone the direction was right, but one test does not say how often it will be.**
+Reflections mislead it, indoors most of all; it helps to walk ten steps and turn again.
 
 If the signal comes along for 70 metres, the screen says **"It's moving with you"**:
 check what you carry and your car. A **tracker** can be followed only once it has stayed
@@ -453,7 +453,7 @@ first. (The other way round works.)
 ### Checking a download
 
 Since v0.7.0 releases are signed with a key that is not in this repository.
-`apksigner verify --print-certs OVERWATCH-v0.7.0.apk`, or an app such as
+`apksigner verify --print-certs OVERWATCH-v0.7.1.apk`, or an app such as
 AppVerifier, should show this SHA-256 for the certificate (`apksigner` writes it in
 lower case, without the colons):
 
@@ -593,7 +593,7 @@ These live under `REFERENCES/` (gitignored):
 ## Status
 
 Phases 1–5 (skeleton, BLE, WiFi, DeFlock, polish) complete and
-field-tested. Current release **v0.7.0**. Notable changes:
+field-tested. Current release **v0.7.1**. Notable changes:
 
 - v0.1.2 — Android 14+ foreground service type fix; NaN-coordinate filter on map data.
 - v0.1.3 — DeFlock CDN replaced by direct Overpass calls (Cloudflare-blocked).
@@ -630,6 +630,7 @@ field-tested. Current release **v0.7.0**. Notable changes:
 - v0.6.2 — **Alexa earbuds are not an Echo.** COMMERCIAL read Amazon's Bluetooth service `0xFE03` as an Amazon Echo / Ring, a yellow alert on its own, and a real pair of Sony WF-1000XM3 earbuds showed up that way. `0xFE03` is what devices that talk *to* Alexa advertise: Alexa-enabled earbuds and headphones, Alexa Gadgets, and Amazon Sidewalk lights, sensors and locks. Echo and Ring devices never send it, so it is no longer matched; a device with an Echo name still matches by name. Its screen-off filter slot goes to Snap Spectacles.
 - v0.6.3 — **A production sweep.** Four read-throughs of the whole app found no crash, and these: an ignored drone still alerted each time it was first heard (its position arrives before its serial; a drone now waits up to 4 s for its ID), and a drone that sent a registration before its serial was two rows. The alert vibration is marked as an alarm, so Battery Saver should no longer drop it. DEFLOCK, WAZE and AIRCRAFT say so when Location is off or there is no fix, stop measuring from a fix more than 5 minutes old, and get a position again when Location is switched back on mid-scan. Switching COMMERCIAL, HACKER, TRACKER or drones off clears what they had found. START says why when nothing could start. A permission dialog that was dismissed is no longer read as "permanently denied". The spam-flood rule no longer fires on everything in range after a silent spell. Detections are timed on a clock that cannot jump. The Waze (direct) backend keeps the nearest reports when the first query after a login fails. The OpenWeb Ninja request no longer names the phone's model, and a key pasted with a line break in it no longer crashes the app. The ignore list survives a failed read of its storage, and nothing is copied in a phone-to-phone transfer. The floating bubble stays on the screen when dragged or rotated. The Bluetooth scan follows the display going dark on a call (not tested on a phone).
 - v0.7.0 — **Find it, a private signing key, and a green that means something.** **Signing:** releases are signed with a key that is not in this repository, and are no longer debug builds; the update installs over v0.6.3 and keeps your settings ([why it matters](#checking-a-download)). **Find it:** tap a detection and the app leads you to it: an arrow and a distance where its position is known (mapped cameras, police reports, aircraft, drones), and where it is only heard over Bluetooth, a direction worked out from one slow turn on the spot, with how sure it is, closer or farther as you walk, and ticks that speed up. It notices when something is moving with you. Trackers can be followed only after ten minutes with you, so that it does not lead anyone to a lost bag. No new permission, nothing saved or sent. The signal part has been tested in simulation and on the emulator, not yet on a real phone. See [Finding one](#finding-one). **Green:** the circle is green only when every source that is switched on has looked: with no network, no position or an answer still to come it is gray and says what is missing, where it used to say "All clear". The line under it names the nearest thing beyond your range and how far it is. A source that is switched off or not set up says so in its row instead of "no detections". **Alerts:** a new detection at ORANGE or RED vibrates even if something else holds the tier there already; a stranger's smart glasses used to silence a body camera. While you are moving faster than about 13 mph with a mapped camera or police report in reach, your position is read every second instead of every 15: in simulation 24% of drives past a camera at 45 mph, and 47% at 65, used to end without the circle ever reaching ORANGE. A helicopter that flies in and circles is recognised after about 5 minutes instead of 14, and slow aircraft flying straight past are no longer taken for circling ones. (There was no v0.6.4 release: its changes are in this one.)
+- v0.7.1 — **Find no longer takes a missed packet for a direction.** A phone misses Bluetooth packets for reasons of its own: a Wi-Fi scan, a crowded band, or a radio that also has to listen for long-range Bluetooth. v0.7.0 took every silence to mean that the device was behind you, and could point the wrong way: in simulation, with half of the packets lost, about as often as not. A silence between strong packets now counts for next to nothing, and the dial leaves it blank. While you are finding something the app listens for ordinary Bluetooth alone, on phones that listen for both, and goes back to both within 30 seconds of closing the screen. Alerts, and the arrows to things whose position is known, were not affected. In a first test on a real phone the direction was right. See [Finding one](#finding-one).
 
 ## Community
 

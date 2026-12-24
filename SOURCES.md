@@ -1341,9 +1341,13 @@ transmit power? The answer is the narrowest wedge that holds 80% of the likeliho
 - **Fading is not noise.** A hundred readings on one spot are one opinion a hundred
   times over. Readings are pooled by place (2 m) and direction (15°), and the pools'
   errors are treated as related to their neighbours', so only moving makes it surer.
-- **Silence is a reading.** From 30 m a small tag is heard facing it and not at all
-  with the back turned. A packet that was due and did not come counts as a weak one,
-  and several in a row as weaker still.
+- **Silence is a reading, next to weak ones.** From 30 m a small tag is heard facing it
+  and not at all with the back turned. A packet that was due and did not come counts
+  as a weak one, and several in a row as weaker still. But a phone also goes deaf for
+  reasons of its own: a Wi-Fi scan, a crowded band, a radio that long-range Bluetooth
+  has a share of (§5.2). A body takes only so much off a signal. So a silence between
+  strong packets is the phone's doing and counts for next to nothing, and one silence
+  is one mistake, however many ways were faced during it (v0.7.1).
 - **The whole walk counts**, older readings for less: they lose worth with time, since
   the thing may have moved, and with distance walked, since steps are counted and not
   measured.
@@ -1371,34 +1375,52 @@ The app's own classes were then put through simulated searches: a person with a 
 does what the screen says, in a world whose body shadow, fading, signal by distance and
 packet loss are set to those two papers' measurements, with errors in step length and
 compass. How much walls and reflections add indoors and among buildings is partly
-assumed. Eighty searches per line, none of them used for tuning, five
-minutes at most:
+assumed, and so is a phone that hears nothing for a second or two about twice a minute.
+Eighty searches per line, none of them used for tuning, five minutes at most (v0.7.1):
 
 | Setting | Device | Found | In |
 |---|---|---|---|
-| open, from 10 / 20 / 30 m | *Snatcher*'s, every 2 s | 100 / 93 / 88% | 85 / 139 / 168 s |
-| indoors, from 10 / 20 / 30 m | the same | 86 / 70 / 61% | 100 / 158 / 207 s |
-| open, 30 m | 9 dB weaker, every 2 s | 71% | 166 s |
-| among buildings, 20 m | 9 dB weaker, every 2 s / 0.3 s | 69 / 80% | 153 / 100 s |
-| indoors, 12 m | 9 dB weaker, every 2 s / 0.3 s | 83 / 91% | 117 / 80 s |
-| any of the "weaker" cases | carried by someone strolling about at 0.5 m/s | 24% | 117 s |
+| open, from 10 / 20 / 30 m | *Snatcher*'s, every 2 s | 98 / 96 / 94% | 71 / 125 / 169 s |
+| indoors, from 10 / 20 / 30 m | the same | 90 / 66 / 50% | 97 / 156 / 196 s |
+| open, 30 m | 9 dB weaker, every 2 s | 69% | 177 s |
+| among buildings, 20 m | 9 dB weaker, every 2 s / 0.3 s | 59 / 79% | 164 / 92 s |
+| indoors, 12 m | 9 dB weaker, every 2 s / 0.3 s | 83 / 88% | 120 / 79 s |
+| any of the "weaker" cases | carried by someone strolling about at 0.5 m/s | 26% | 113 s |
 
-The wedge held the device 79 to 82% of the time it was shown (it claims 80), and
-pointed more than 90° wrong 13 to 14% of the time, mostly indoors and among buildings.
-"Getting closer" and "Getting farther away" were right 85 to 89% of the time. **With
-somebody who is walking about, the direction is right about as often, but they have
+The wedge held the device 81 to 87% of the time it was shown (it claims 80), and
+pointed more than 90° wrong 9 to 15% of the time, mostly indoors and among buildings.
+"Getting closer" and "Getting farther away" were right 84 to 89% of the time. **With
+somebody who is walking about, the direction is right nearly as often, but they have
 moved on by the time you get there.**
+
+**What v0.7.0 got wrong.** Its simulated phone lost one packet in ten, scattered, and
+never went deaf, so nobody saw that the app took any silence for a back turned. It came
+out on the day of the release, on the emulator, when it gave up on a direction that the
+bars on its own dial showed plainly. The searches of the first two lines above, by both
+versions; "half lost" is 55% of packets gone whatever their strength, about what a radio
+shared evenly with long-range Bluetooth would lose (§5.2):
+
+| | Found | Arrow right | More than 90° off |
+|---|---|---|---|
+| v0.7.0 | 79% | 78% | 16% |
+| v0.7.1 | 82% | 87% | 9% |
+| v0.7.0, half lost | 26% | 47% | 41% |
+| v0.7.1, half lost | 57% | 83% | 10% |
+
+And since v0.7.1 no longer shares the radio while it follows something, it should lose
+far fewer to begin with.
 
 The step counter was run over the HAPT recordings (30 people, a phone at the waist, 50
 readings a second): it counts 2% more steps than the walking pace in the same
 recordings, and 47 in over two hours of sitting, standing and lying. A phone held in
 the hand has not been checked.
 
-**Not tested on a real phone with a real device.** Every figure for the signal part is
-simulated, or comes from other people's phones. The arrow, the wording, the sensors,
-the ten-minute rule and the vibration were seen working on the API 36 emulator, with a
-virtual Bluetooth device whose level followed the way the emulated phone was turned
-(§6).
+**One test on a real phone so far** (.kara, 2026-12-23, the build that became v0.7.1):
+the direction was right. One test does not say how often it will be, and every figure
+above for the signal part is simulated, or comes from other people's phones. The arrow,
+the wording, the sensors, the ten-minute rule and the vibration were seen working on the
+API 36 emulator, with a virtual Bluetooth device whose level followed the way the
+emulated phone was turned (§6).
 
 ---
 
@@ -1551,7 +1573,8 @@ failed.
 - **Extended and long-range advertising** is delivered only to a scan built with
   `setLegacy(false)`; since v0.6.0 the BLE scan sets it, and `PHY_LE_ALL_SUPPORTED`,
   when the adapter reports extended advertising and the Coded PHY, so drones'
-  Bluetooth 5 Remote ID can arrive. Legacy adverts are still delivered.
+  Bluetooth 5 Remote ID can arrive. Legacy adverts are still delivered, though perhaps
+  fewer of them: see "Following one device" below.
 - **Wi-Fi information elements** (`ScanResult.getInformationElements()`) are public
   from API 30. Drones' Wi-Fi Remote ID rides in one; on Android 8–10 it is not read.
 - **`neverForLocation` has a price.** OVERWATCH declares it on `BLUETOOTH_SCAN`, so
@@ -1598,9 +1621,21 @@ failed.
   nothing more from it: what they are sent changes with the grid square, not with
   the fix. What it costs in battery on a drive has not been measured.
   With the Find screen open positions also come every second, moving or not.
-- **Following one device (v0.7.0).** Over Bluetooth it costs no extra scan: the full
-  scan already reports every advert, and the Find screen is handed those of the one
-  address (`find/Finding.kt`), including any that score too low to be stored. A device
+- **Following one device (v0.7.0).** The full Bluetooth scan already reports every
+  advert, and the Find screen is handed those of the one address (`find/Finding.kt`),
+  including any that score too low to be stored. Since v0.7.1 that scan leaves the
+  Coded PHY out while a device heard on the ordinary one is followed. A radio listens on
+  one PHY at a time. Asked for both, Android hands the controller two scans that each
+  want all of its time (window as long as the interval), and it divides itself. How it
+  does that is up to the chip. The [Open Drone ID project's phone
+  tests](https://github.com/opendroneid/receiver-android/blob/master/supported-smartphones.md)
+  found long range arriving without a break on Galaxy S10 to S22, and by turns of
+  seconds on others: 4 s on, 4 s off on a Galaxy A71. How many ordinary packets go
+  missing meanwhile has not been measured; an even split would be half. Many phones are
+  not concerned: AOSP ignores the PHY an app asks for up to Android 13, and in 15 and 16
+  has it behind the flag `phy_to_native` (`ScanManager.java`, `le_scanning_manager.cc`,
+  read 2026-12-23). The change costs one scan start when a row is opened and one within
+  30 s of closing the screen, inside the limit above. A device
   that changes its address is lost at that moment and has to be picked from the list
   again; a tag away from its owner keeps its address for a day (DULT draft, §3.5.1).
   Over Wi-Fi the limit above holds, one reading every 35 s, unless the user has turned

@@ -3,6 +3,7 @@ package org.soulstone.overwatch.scan
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
@@ -137,6 +138,11 @@ class BleScanner(
     private var failures = 0
     /** Set once the stack has refused the long-range scan settings. */
     private var plainSettings = false
+    /** True while the full scan leaves the long-range radio out: see [scanSettings]. */
+    private var ordinaryOnly = false
+    /** The device being followed that calls for that, and the last one looked at. */
+    private var ordinaryKey: String? = null
+    private var followedKey: String? = null
     /** When the running scan was started, and when it last delivered anything.
      *  On the clock that keeps counting while the phone sleeps. */
     private var startedAtMs = 0L
@@ -149,7 +155,7 @@ class BleScanner(
      *  budget. In the second case the screen may have changed back while it
      *  waited, and the scan that kept running is then already the right one. */
     private val launch = Runnable {
-        if (!scanning || wrongMode() || stale()) launchScan() else inStep()
+        if (!scanning || wrongMode() || wrongRadio() || stale()) launchScan() else inStep()
     }
     /** The screen has stayed on for a moment: switch to the full scan. */
     private val settle = Runnable {
@@ -316,6 +322,30 @@ class BleScanner(
     /** The scan that is running is the one for the other screen state. */
     private fun wrongMode(): Boolean = scanning && filteredMode == screenOn()
 
+    /** The full scan leaves the long-range radio out and should not, or the reverse. */
+    private fun wrongRadio(): Boolean = scanning && !filteredMode && ordinaryOnly != followingOrdinary()
+
+    private fun followingOrdinary(): Boolean = ordinaryKey != null && Finding.target.value?.key == ordinaryKey
+
+    /** The device the Find screen is open on has been heard. The first time that is on
+     *  ordinary Bluetooth, the scan is turned to that alone. After the screen is closed
+     *  the next look of [tendScan] turns it back, so opening one row after another
+     *  costs a single start. */
+    private fun followed(phy: Int) {
+        val target = Finding.target.value ?: return
+        if (phy != BluetoothDevice.PHY_LE_1M || target.key == followedKey) return
+        followedKey = target.key
+        // Not for a drone: it may be sending its position on the long-range one.
+        ordinaryKey = if (target.source != DetectionSource.AIRCRAFT && sharesRadio()) target.key else null
+        if (wrongRadio()) handler.post(launch)
+    }
+
+    /** Whether the full scan asks for ordinary and long-range Bluetooth both. */
+    private fun sharesRadio(): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        return !plainSettings && adapter.isLeExtendedAdvertisingSupported && adapter.isLeCodedPhySupported
+    }
+
     /** The running scan should be started over: the stack's time limit is near,
      *  or it is the full scan, the screen is on, and nothing has come from it for
      *  [QUIET_MS]. See "Starting over" in the class comment. */
@@ -335,8 +365,8 @@ class BleScanner(
         if (failures == 0) recordRunning()
     }
 
-    /** Every [TEND_MS] while a scan runs: start it over when it is [stale], and
-     *  when it is somehow in the wrong mode for the screen. The delay does not
+    /** Every [TEND_MS] while a scan runs: start it over when it is [stale], and when
+     *  it is in the wrong mode for the screen or for the Find screen. The delay does not
      *  count while the phone sleeps, and neither does the stack's own timer for
      *  its limit (a delayed Handler message, like this one); the ages in [stale]
      *  do count that time, so this can only be early, never late. */
@@ -344,7 +374,7 @@ class BleScanner(
         handler.removeCallbacks(tend)
         if (!wanted || !scanning) return
         handler.postDelayed(tend, TEND_MS)
-        if (stale() || wrongMode()) launchScan()
+        if (stale() || wrongMode() || wrongRadio()) launchScan()
     }
 
     /** Before Android 12 a Bluetooth scan returns nothing while system Location is
@@ -362,17 +392,24 @@ class BleScanner(
      * Bluetooth 5 Remote ID is sent that way, as OpenDroneID's receiver scans for it.
      * Legacy advertisements are still delivered alongside.
      *
+     * With [ordinary] the Coded PHY is left out. A radio listens on one PHY at a time.
+     * Asked for two, each all of the time, as low-latency asks, it has to divide itself,
+     * and misses packets however strong they are. That is no matter for noticing a
+     * device, but the Find screen works a direction out from every one of them.
+     *
      * Built per start, not once: what the adapter says it supports is only true
      * while Bluetooth is on.
      */
-    private fun scanSettings(): ScanSettings {
+    private fun scanSettings(ordinary: Boolean): ScanSettings {
         val b = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
         val adapter = bluetoothAdapter
         if (!plainSettings && adapter != null && adapter.isLeExtendedAdvertisingSupported) {
             b.setLegacy(false)
-            if (adapter.isLeCodedPhySupported) b.setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+            if (adapter.isLeCodedPhySupported) {
+                b.setPhy(if (ordinary) BluetoothDevice.PHY_LE_1M else ScanSettings.PHY_LE_ALL_SUPPORTED)
+            }
         }
         return b.build()
     }
@@ -497,10 +534,12 @@ class BleScanner(
             // is not running does nothing.
             scanner.stopScan(scanCallback)
             val filters = if (filtered) screenOffFilters() else null
-            scanner.startScan(filters, scanSettings(), scanCallback)
+            val ordinary = !filtered && followingOrdinary()
+            scanner.startScan(filters, scanSettings(ordinary), scanCallback)
             budget.started()
             scanning = true
             filteredMode = filtered
+            ordinaryOnly = ordinary
             startedAtMs = SystemClock.elapsedRealtime()
             handler.removeCallbacks(tend)
             handler.postDelayed(tend, TEND_MS)
@@ -512,7 +551,7 @@ class BleScanner(
                 trackerDwell.resume()
                 // Addresses rotated while the screen was off all look new now.
                 if (!fullScanRestarted) spam.restartWarmUp()
-                Log.i(TAG, "BLE scan started, unfiltered")
+                Log.i(TAG, if (ordinary) "BLE scan started, unfiltered, 1M only" else "BLE scan started, unfiltered")
             }
             // After a failure, wait and see that this one holds before saying so.
             if (failures == 0) recordRunning() else handler.postDelayed(confirm, CONFIRM_MS)
@@ -585,6 +624,7 @@ class BleScanner(
         stopQuietly()
         scanning = false
         filteredMode = false
+        ordinaryOnly = false; ordinaryKey = null; followedKey = null
         unregisterReceivers()
         drones.clear()
         trackerDwell.clear()
@@ -660,7 +700,7 @@ class BleScanner(
         }
         val device = result.device
         val mac = device.address ?: return
-        Finding.heard(mac, result.rssi, wifi = false, atMs = lastResultAtMs)
+        if (Finding.heard(mac, result.rssi, wifi = false, atMs = lastResultAtMs)) followed(result.primaryPhy)
         val record = result.scanRecord
         // The name this advert carries, when it carries one. device.name is the
         // Bluetooth stack's cache: empty the first time a device is heard, and
